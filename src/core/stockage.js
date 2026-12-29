@@ -22,6 +22,7 @@ function cleanGroup(g, i) {
     pay: Object.hasOwn(PAY, g.pay) ? g.pay : SOURCES[source].pay, ref: String(g.ref || ''), note: String(g.note || ''),
     here, seated: !!g.seated && here > 0, absent: Math.min(total - here, int(g.absent)), locked: !!g.locked,
     montant: g.montant ?? null, rembourse: g.rembourse ?? null, importe: !!g.importe, ...(g.libelle ? { libelle: String(g.libelle) } : {}),
+    ...(g.contingent && typeof g.contingent === 'object' ? { contingent: Object.fromEntries(V3_CATS.map((c) => [c, int(g.contingent[c])])), declare: g.declare ?? null } : {}), ...(g.enfants !== null && g.enfants !== undefined ? { enfants: Math.min(total, int(g.enfants)) } : {}),
   };
 }
 // Remet une séance d'une version précédente, d'un lien ou d'une sauvegarde au format actuel

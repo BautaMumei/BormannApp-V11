@@ -39,10 +39,12 @@ export function parseList(text) {
     let name = headIsName ? line.slice(0, colon).trim() : '';
     const body = headIsName ? line.slice(colon + 1) : line;
     // Même longueur que l'original : accents retirés caractère par caractère, prix effacés
-    const nb = [...body].map((c) => norm(c)[0] || ' ').join('').replace(/\d+\s*(?:€|euros?\b|e\b)/g, (m) => ' '.repeat(m.length));
+    let lus = null, nb = [...body].map((c) => norm(c)[0] || ' ').join('').replace(/\d+\s*(?:€|euros?\b|e\b)/g, (m) => ' '.repeat(m.length));
+    // « 2 adultes, 1 enfant en face » : 3 personnes en face
+    nb = nb.replace(/(\d+)\s*(adultes?|enfants?)\s*(?:,|\+|et)?\s*(\d+)\s*(adultes?|enfants?)(?=\D|$)/g, (m, a, x, b, y) => (x[0] === y[0] ? m : (lus = { enfants: +(x[0] === 'e' ? a : b) }, `${+a + +b}`.padEnd(m.length))));
     let ms = [...nb.matchAll(new RegExp(`(?<![a-z\\d])(\\d+)${FILL}${ZONE}`, 'g'))].map((m) => [m.index, +m[1], m[2]]);
     if (!ms.length) ms = [...nb.matchAll(new RegExp(`\\b${ZONE}\\s*[:=]?\\s*(\\d+)`, 'g'))].map((m) => [m.index, +m[2], m[1]]);
-    const n = {};
+    const n = {}, enf = nb.match(/(\d+)\s*enfants?\b/), ad = nb.match(/(\d+)\s*adultes?\b/), enfants = enf || ad ? { enfants: enf ? +enf[1] : 0 } : {};
     for (const [, k, w] of ms) { const key = keyOf(w.trim()); n[key] = (n[key] || 0) + k; }
     if (!ms.length) {
       if (/\d/.test(nb) && (headIsName || /\d\s*$/.test(nb) === false)) { errors.push(line); continue; }
@@ -54,7 +56,7 @@ export function parseList(text) {
     // Un nombre non reconnu après le premier compte : à signaler
     if ((nb.slice(headIsName ? 0 : first).match(/\d+/g) || []).length > ms.length) errors.push(line);
     const prev = groups[groups.length - 1];
-    if (!name && prev) { for (const c in n) prev.n[c] = (prev.n[c] || 0) + n[c]; } else groups.push({ name, n });
+    if (!name && prev) { for (const c in n) prev.n[c] = (prev.n[c] || 0) + n[c]; } else groups.push({ name, n, ...(lus || (/\d/.test(name) ? {} : enfants)) });
   }
   return { groups: groups.filter((g) => Object.values(g.n).some(Boolean)), errors };
 }

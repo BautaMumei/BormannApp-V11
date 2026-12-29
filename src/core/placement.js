@@ -459,8 +459,8 @@ export function optimizeAll(venue, groups, fixed, blocked, opts = {}, budgetMs =
   const base = groups.flatMap((g) => LINE_KEYS.filter((c) => g.n[c] > 0).map((c) => ({ g, c, n: g.n[c] })));
   // Les sections imposées passent d'abord, les clients en dernier
   // Les clients de côté passent après ceux de face : ils peuvent aller en face côté, une fois ceux-ci servis
-  const types = { ...opts.types, ...Object.fromEntries(groups.map((g) => [g.id, g.type])) };
-  const rank = (p) => (p.g.type === 'client' ? 2 : 0) + (LINES[p.c].in ? 0 : 1) + (p.g.type === 'client' && RELAIS.includes(p.c) ? 2 : 0);
+  const types = { ...opts.types, ...Object.fromEntries(groups.map((g) => [g.id, g.contingent ? 'contingent' : g.type])) };
+  const rank = (p) => (p.g.type === 'client' ? 2 : p.g.contingent ? 0.5 : 0) + (LINES[p.c].in ? 0 : 1) + (p.g.type === 'client' && RELAIS.includes(p.c) ? 2 : 0);
   base.sort((p, q) => rank(p) - rank(q) || q.n - p.n);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

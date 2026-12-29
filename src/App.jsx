@@ -143,8 +143,9 @@ function Coquille({ mode, conf: c, session, depart, changerSession }) {
     if (msg) say(msg, ops.length > 0 && passe.current.length > 0);
   };
   const undo = () => { const ops = passe.current.pop(); if (ops) { m.agir(ops); say('Dernière action annulée.'); } };
-  const change = (next, msg) => agir(next && next !== doc ? comparer(doc, next) : [], msg);
-  const open = (id, to) => { setCourante(id); prefs.set('seance', id); prefs.set('seanceJour', today()); if (to) go(to); };
+  // plus : opérations à faire en même temps, annulées ensemble
+  const change = (next, msg, plus = []) => agir([...(next && next !== doc ? comparer(doc, next) : []), ...plus], msg);
+  const open = (id, to, cible0 = null) => { setCourante(id); prefs.set('seance', id); prefs.set('seanceJour', today()); if (to) go(to, cible0); };
   const create = (x, to) => { const d = x.groups ? x : newSeance(x); agir(comparer(null, d)); open(d.id, to); };
   const addTo = (list, place = true) => {
     const r = addReservations(doc, venue, list, { place });

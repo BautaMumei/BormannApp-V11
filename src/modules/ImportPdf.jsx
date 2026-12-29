@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import { CATS, CAT_KEYS } from '../core/venue.js';
-import { SOURCES, dateLabel, plural } from '../core/seance.js';
+import { SOURCES, dateLabel, plural, sum } from '../core/seance.js';
 import { extraire, importer, interpreter, masquer, rapprocher } from '../core/importpdf.js';
 import { classer, indicePrix, normaliser } from '../core/nomenclature.js';
+import { contingentDe, court, poserContingent } from '../core/contingent.js';
+import { BILLETTERIES, noter } from '../core/billetterie.js';
+import { Quantites, Recoupement, Revendeur, entiers } from '../ui/SansNom.jsx';
 
 const ETAT = { nouveau: 'Nouvelle', modifie: 'Modifiée', identique: 'Déjà là', annule: 'Annulée', annule_inconnu: 'Annulée' };
+const SUIVIES = new Set(BILLETTERIES);
 const GENRE = {
   publique: 'C’est une page de vente ouverte au public, pas une liste de réservations. Rien à importer.',
-  etat: 'C’est un état des ventes : il donne des quantités par catégorie, sans aucun nom. Il ne peut pas encore être placé. Rien n’est importé.',
+  illisible: 'C’est un état des ventes sans aucun nom, mais ses quantités n’ont pas pu être lues. S’il concerne bien cette séance, recopiez-les dans « Ventes sans nom ». Rien n’est importé.',
   justificatif: 'C’est un justificatif qui couvre plusieurs séances. Il ne concerne pas une séance précise. Rien n’est importé.',
 };
 const QUOI = { commandes: 'commandes', places: 'places', montant: '€' };
@@ -28,7 +32,7 @@ export default function ImportPdf({ app, onClose }) {
         try {
           const { lignes, image } = await extraire(f, (k) => setOccupe(`Lecture de l’image ${rang}${Math.round(k * 100)} %`));
           const x = interpreter(lignes, { retenues: table, fichier: nom });
-          r = { ...x, image, lignes, devine: !!x.source, source: x.source || 'autre', vide: !lignes.length, rows: x.rows.map((y) => ({ ...y, garder: true })) };
+          r = { ...x, image, lignes, devine: !!x.source, source: x.source || (x.genre === 'etat' ? '' : 'autre'), vide: !lignes.length, rows: x.rows.map((y) => ({ ...y, garder: true })) };
         } catch (e) { console.error(e); r = { erreur: true }; }
       }
       setLus((l) => [...l, { rows: [], controles: [], source: 'autre', nom, ...r }]);
@@ -46,15 +50,22 @@ export default function ImportPdf({ app, onClose }) {
   const lignesDe = (l) => l.rows.map((r) => ({ ...r, cat: r.choisi !== undefined ? r.choisi : r.libelle ? classer(r.libelle, l.source, table).cat : r.cat }));
   const choisirCat = (i, r, cat) => maj(i, { rows: lus[i].rows.map((x) => (x === lus[i].rows[r] || (lus[i].rows[r].libelle && x.libelle === lus[i].rows[r].libelle && !classer(x.libelle, lus[i].source, table).cat) ? { ...x, choisi: cat } : x)) });
   const plans = lus.map((l) => rapprocher(doc, lignesDe(l), l.source));
+  // État des ventes : la catégorie dépend du revendeur (« CAT2 »), donc rien n'est réparti avant de l'avoir choisi
+  const repartir = (l, source) => { const n = {}, inconnus = []; for (const c of l.etat?.cats || []) { const k = classer(c.libelle, source, table).cat; if (k) n[k] = (n[k] || 0) + c.n; else inconnus.push(c); } return { n, inconnus }; };
+  const etats = lus.map((l) => (l.genre === 'etat' && !l.vide ? { ...repartir(l, l.source), ...(l.n ? { n: l.n } : {}) } : null));
   const autreDate = (l) => l.date && (l.date !== doc.date || (l.heure && doc.time && l.heure !== doc.time));
   const retenu = (l, x) => x.r.garder && (x.etat === 'nouveau' || (x.etat === 'modifie' && l.modifs));
-  const bloque = lus.some((l) => l.rows.length && autreDate(l) && !l.quandMeme);
+  const bloque = lus.some((l, i) => (l.rows.length || etats[i]) && autreDate(l) && !l.quandMeme) || etats.some((e, i) => e && (!lus[i].source || !sum(entiers(e.n))));
+  const sansNom = etats.reduce((t, e, i) => t + (e && lus[i].source ? sum(entiers(e.n)) : 0), 0);
   const pret = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && x.r.cat && x.r.n > 0).length, 0);
   const incomplet = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && (!x.r.cat || !x.r.n)).length, 0);
   const valider = () => {
-    let d = doc, a = 0, m = 0;
-    lus.forEach((l) => { const r = importer(d, venue, rapprocher(d, lignesDe(l), l.source).lignes.filter((x) => retenu(l, x)), l.source); d = r.doc; a += r.ajoutees; m += r.modifiees; });
-    app.change(d, `${plural(a, 'réservation')} ajoutée${a > 1 ? 's' : ''}${m ? `, ${m} modifiée${m > 1 ? 's' : ''}` : ''}.`);
+    let d = doc, a = 0, m = 0, fiches = app.etat.fiches;
+    const notes = [], note = (source, lu) => { if (!SUIVIES.has(source)) return; const o = noter(fiches, doc.id, source, 'verifie', { par: app.poste, lu }); notes.push(o); fiches = { ...fiches, [o.id]: { data: { ...(fiches[o.id]?.supprimee ? {} : fiches[o.id]?.data), ...o.patch } } }; };
+    lus.forEach((l) => { if (!l.rows.length) return; const r = importer(d, venue, rapprocher(d, lignesDe(l), l.source).lignes.filter((x) => retenu(l, x)), l.source); d = r.doc; a += r.ajoutees; m += r.modifiees; note(l.source, { nom: l.nom, places: l.rows.filter((x) => x.garder && !x.annule).reduce((t, x) => t + x.n, 0), ajoutees: r.ajoutees, modifiees: r.modifiees }); });
+    // Les quantités sans nom viennent après les listes nominatives du même revendeur, pour n'en garder que le reste
+    lus.forEach((l, i) => { if (!etats[i]) return; const v = entiers(etats[i].n); d = poserContingent(d, venue, l.source, v, { total: l.etat.montant }); note(l.source, { nom: l.nom, places: sum(v) }); });
+    app.change(d, [(a || !sansNom) && `${plural(a, 'réservation')} ajoutée${a > 1 ? 's' : ''}`, m && `${m} modifiée${m > 1 ? 's' : ''}`, sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(', ') + '.', notes);
     onClose();
   };
   const retenir = (l, libelle, cat) => { const k = normaliser(libelle), num = k.match(/\bcat [1-9]\b/)?.[0] || k; app.poser('reglages', 'categories', { [l.source]: { ...table[l.source], [num]: cat } }, `« ${libelle} » sera toujours lu ${CATS[cat].label} pour ${SOURCES[l.source].label}.`); };
@@ -75,7 +86,22 @@ export default function ImportPdf({ app, onClose }) {
             {l.erreur && <p className="alert">Ce fichier n’a pas pu être ouvert.</p>}
             {l.vide && <p className="alert">Aucun texte trouvé. L’image est peut-être trop petite ou trop floue.</p>}
             {GENRE[l.genre] && !l.vide && <p className="alert">{GENRE[l.genre]}</p>}
+            {etats[i] && <>
+              <p><b>État des ventes, sans aucun nom.</b> Document : {l.etat.cats.map((c) => `${c.libelle} : ${c.incomplet ? 'illisible' : c.n}`).join(', ')}.</p>
+              <Revendeur value={l.source} onChange={(source) => maj(i, { source, n: undefined })} />
+              {!l.source && <p className="alert">Le document ne dit pas de quel revendeur il vient. {l.etat.ressemble && `Sa présentation ressemble à celle de ${SOURCES[l.etat.ressemble].label}. `}Choisissez-le pour continuer.</p>}
+              {autreDate(l) && <div className="alert"><p>Ce document concerne {dateLabel({ date: l.date, time: l.heure || '' })}. La séance ouverte est {dateLabel(doc)}.</p><label className="coche"><input type="checkbox" checked={!!l.quandMeme} onChange={(e) => maj(i, { quandMeme: e.target.checked })} />Importer quand même dans la séance ouverte</label></div>}
+              {l.source && <>
+                {!l.date && <p className="hint">Aucune date de séance trouvée dans ce document : vérifiez qu’il concerne bien {dateLabel(doc)}.</p>}
+                {l.image && <p className="hint">Lu sur une image : comparez les quantités avec l’original.</p>}
+                {l.etat.total !== null && <ul className="controles"><li className={sum(entiers(etats[i].n)) === l.etat.total ? 'ok' : 'ko'}>{sum(entiers(etats[i].n)) === l.etat.total ? '✓' : '✗'} {plural(sum(entiers(etats[i].n)), 'place')}{sum(entiers(etats[i].n)) !== l.etat.total && `, le document annonce ${l.etat.total}`}</li>{l.etat.montant !== null && <li className="ok">{l.etat.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} €</li>}</ul>}
+                <Quantites n={etats[i].n} onChange={(n) => maj(i, { n })} />
+                {!l.n && etats[i].inconnus.length > 0 && <p className="alert">Catégorie inconnue chez {court(l.source)} : {etats[i].inconnus.map((c) => `${c.libelle} (${c.n})`).join(', ')}. Ajoutez ces places dans la bonne case, ou réglez la correspondance dans Réglages.</p>}
+                <Recoupement doc={doc} source={l.source} n={etats[i].n} />
+              </>}
+            </>}
             {l.genre === 'liste' && !l.vide && <>
+              {l.rows.length > 0 && contingentDe(doc, l.source) && <p className="hint">{court(l.source)} a déjà {plural(sum(contingentDe(doc, l.source).n), 'place')} sans nom dans cette séance : ces réservations en seront retirées.</p>}
               <label className="f">Origine{!l.devine && ' (non reconnue, à choisir)'}<select value={l.source} onChange={(e) => maj(i, { source: e.target.value })}>{Object.entries(SOURCES).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}</select></label>
               {l.rows.length > 0 && <>
                 {autreDate(l) && <div className="alert"><p>Ce document concerne {dateLabel({ date: l.date, time: l.heure || '' })}. La séance ouverte est {dateLabel(doc)}.</p><label className="coche"><input type="checkbox" checked={!!l.quandMeme} onChange={(e) => maj(i, { quandMeme: e.target.checked })} />Importer quand même dans la séance ouverte</label></div>}
@@ -111,7 +137,7 @@ export default function ImportPdf({ app, onClose }) {
         );
       })}
       {incomplet > 0 && <p className="alert">{plural(incomplet, 'ligne')} sans catégorie ou sans nombre : complétez ou décochez.</p>}
-      {lus.some((l) => l.rows.length) && <button className="btn gold big" disabled={!pret || incomplet > 0 || bloque || !!occupe} onClick={valider}>{pret ? `Ajouter et placer ${plural(pret, 'réservation')}` : 'Rien de nouveau à ajouter'}</button>}
+      {lus.some((l, i) => l.rows.length || etats[i]) && <button className="btn gold big" disabled={!(pret || sansNom) || incomplet > 0 || bloque || !!occupe} onClick={valider}>{etats.some((e, i) => e && !lus[i].source) ? 'Choisissez d’abord le revendeur' : pret || sansNom ? `Ajouter et placer ${[pret && plural(pret, 'réservation'), sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(' et ')}` : 'Rien de nouveau à ajouter'}</button>}
     </div>
   );
 }

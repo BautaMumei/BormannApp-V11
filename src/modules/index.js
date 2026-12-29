@@ -2,6 +2,7 @@
 import TableauBord from './TableauBord.jsx';
 import Seances from './Seances.jsx';
 import Accueil from './Accueil.jsx';
+import Billetteries from './Billetteries.jsx';
 import Calendrier from './Calendrier.jsx';
 import Activites from './Activites.jsx';
 import Recettes from './Recettes.jsx';
@@ -19,6 +20,7 @@ export const GROUPES = [
     { id: 'tableau', label: 'Tableau de bord', court: 'Bord', Page: TableauBord },
     { id: 'seances', label: 'Séances', Page: Seances },
     { id: 'accueil', label: 'Accueil et plan', court: 'Accueil', Page: Accueil, seance: true },
+    { id: 'billetteries', label: 'Billetteries', Page: Billetteries },
   ]],
   ['Activités', [
     { id: 'calendrier', label: 'Calendrier', Page: Calendrier },

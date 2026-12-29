@@ -1,6 +1,8 @@
 // Lecture des listes de réservation, sans intelligence artificielle ni envoi du fichier à un serveur.
 // extraire() ouvre le PDF ; le reste travaille sur des morceaux de texte { t, x, y, w } et se teste sans PDF.
 import { SOURCES, addReservations, describeN, editReservation, seatsOf, sum } from './seance.js';
+import { contingentDe, poserContingent } from './contingent.js';
+import { LINES } from './venue.js';
 import { parseList } from './parse.js';
 import { classer, normaliser, plat } from './nomenclature.js';
 
@@ -28,6 +30,17 @@ export async function extraire(fichier, avance = () => {}) {
   return { lignes: await lireImages(pages, avance), image: true };
 }
 // Lecture d'image avec Tesseract, sur l'appareil. Le programme et le dictionnaire viennent de notre propre site.
+// Un tableau quadrillé gêne la lecture : on efface les longs traits et on remet les bandes noires en clair
+function sansQuadrillage(c, x, k) {
+  const { width: L, height: H } = c, im = x.getImageData(0, 0, L, H), d = im.data, g = new Uint8Array(L * H), trait = new Uint8Array(L * H), bande = new Uint8Array(H);
+  for (let i = 0; i < g.length; i++) g[i] = d[i * 4];
+  for (let y = 0; y < H; y++) { let n = 0; for (let i = y * L; i < (y + 1) * L; i++) if (g[i] < 90) n++; bande[y] = n > L / 2 ? 1 : 0; }
+  const suite = (debut, pas, nb, mini) => { let s = 0; for (let i = 0; i <= nb; i++) { if (i < nb && g[debut + i * pas] < 235) s++; else { if (s >= mini) for (let j = i - s; j < i; j++) trait[debut + j * pas] = 1; s = 0; } } };
+  for (let y = 0; y < H; y++) suite(y * L, 1, L, L / 12);
+  for (let q = 0; q < L; q++) suite(q, L, H, 36 * k);
+  for (let i = 0; i < g.length; i++) { const v = bande[Math.floor(i / L)] ? 255 - g[i] : trait[i] ? 255 : g[i]; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
+  x.putImageData(im, 0, 0);
+}
 async function lireImages(images, avance) {
   const { createWorker } = await import('tesseract.js'), ici = new URL('ocr', document.baseURI).href;
   let faites = 0;
@@ -39,9 +52,21 @@ async function lireImages(images, avance) {
       // En gris, et agrandie si la capture est petite
       const k = Math.min(3, Math.max(1, Math.round(2000 / img.width))), c = document.createElement('canvas'), x = (c.width = img.width * k, c.height = img.height * k, c.getContext('2d'));
       x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.filter = 'grayscale(1)'; x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
-      const { data } = await w.recognize(c, {}, { blocks: true });
-      const mots = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))).map((m) => ({ t: m.text, ...m.bbox, sur: m.confidence }));
-      lignes.push(...enLignes(motsEnMorceaux(mots).map((m) => ({ ...m, y: m.y - i * 3000 }))));
+      const lire = async () => {
+        const { data } = await w.recognize(c, {}, { blocks: true });
+        const mots = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words))).map((m) => ({ t: m.text, ...m.bbox, sur: m.confidence }));
+        return enLignes(motsEnMorceaux(mots).map((m) => ({ ...m, y: m.y - i * 3000 })));
+      };
+      let page = await lire();
+      // Pas de réservation reconnue mais des catégories : sans doute un tableau de ventes, on relit sans le quadrillage
+      if (!interpreter(page).rows.length && (page.filter((l) => /\bcat [1-9]\b/.test(normaliser(texte(l)))).length >= 2 || /etat des ventes/.test(plat(page.map(texte).join(' '))))) {
+        sansQuadrillage(c, x, k);
+        await w.setParameters({ tessedit_pageseg_mode: '6' });
+        const autre = await lire();
+        if (lireEtat(autre)) page = [...page.filter((l) => datesDe(plat(texte(l))).length && !autre.some((a) => datesDe(plat(texte(a))).join() === datesDe(plat(texte(l))).join())), ...autre];
+        await w.setParameters({ tessedit_pageseg_mode: '11' });
+      }
+      lignes.push(...page);
       faites++;
     }
     return lignes;
@@ -76,11 +101,12 @@ function datesDe(p) {
 }
 const heureDe = (p) => { const h = p.match(/\b([01]?\d|2[0-3])\s?[h:]\s?([0-5]\d)?\b(?!\d)/); return h ? `${h[1].padStart(2, '0')}:${h[2] || '00'}` : null; };
 
+const EDITION = /(edit|imprim|gener|extrai|export|commande)\w* (le|du)\b|^paris,? le/;
 export function reconnaitre(lignes, fichier = '') {
   const ps = lignes.map((l) => plat(texte(l))), tout = ps.join('\n');
   const trouve = (t) => REVENDEURS.find(([, re]) => re.test(t))?.[0] || null;
   // La date d'édition du document n'est pas celle du spectacle ; une date avec une heure passe devant
-  const utiles = ps.filter((p) => datesDe(p).length && !/(edit|imprim|gener|extrai|export|commande)\w* (le|du)\b|^paris,? le/.test(p));
+  const utiles = ps.filter((p) => datesDe(p).length && !EDITION.test(p));
   const seance = utiles.find((p) => /seance|representation|spectacle/.test(p)) || utiles.find((p) => heureDe(p)) || utiles[0];
   const h = (seance && heureDe(seance)) || heureDe(tout);
   let periode = null;
@@ -160,13 +186,13 @@ export function interpreter(lignes, { retenues = {}, fichier = '' } = {}) {
   const rows = fusionner(brutes.map((v) => {
     const detail = nombre(v.adultes) + nombre(v.enfants), libelle = libelleDe(v, info.source, retenues);
     return { nom: [v.prenom, v.nom].filter(Boolean).join(' ').trim(), ref: (v.ref || '').replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, '').replace(/^n[°ºo]\s*/i, '').trim(), n: nombre(v.qte) || detail || (aQte ? 0 : 1), libelle, cat: classer(libelle, info.source, retenues).cat,
-      montant: v.montant ? montant(v.montant) : null, note: detail ? `${nombre(v.adultes)} adultes, ${nombre(v.enfants)} enfants` : '', annule: /annul|rembours/.test(plat(v.brut)), ...(v.sur < 85 ? { doute: true } : {}) };
+      montant: v.montant ? montant(v.montant) : null, note: '', ...(cols?.some((c) => c.k === 'enfants') && detail ? { enfants: nombre(v.enfants) } : {}), annule: /annul|rembours/.test(plat(v.brut)), ...(v.sur < 85 ? { doute: true } : {}) };
   }));
   // Pas de tableau : dernière chance, une liste écrite comme « Dupont 4 loges »
   if (!vues && !rows.length) for (let i = ignorees.length; i--;) { const r = BILAN.test(plat(ignorees[i])) ? null : ligneLibre(ignorees[i]); if (r) { rows.unshift(r); ignorees.splice(i, 1); } }
   const genre = genreDe(lignes, info, vues);
   const garder = genre === 'liste' ? rows : [];
-  return { ...info, genre, rows: garder, ignorees, sansNom, controles: controler(garder, annonce) };
+  return { ...info, genre, ...(genre === 'etat' ? { etat: lireEtat(lignes) } : {}), rows: garder, ignorees, sansNom, controles: controler(garder, annonce) };
 }
 function ranger(l, cols) {
   const v = { sur: Math.min(...l.map((m) => m.sur ?? 100)) };
@@ -184,9 +210,38 @@ function genreDe(lignes, info, tableau) {
   const p = plat(lignes.map(texte).join('\n'));
   if (!tableau && /(selectionnez|choisissez) (vos places|au moins un|votre categorie)|vos choix|catégories et tarifs|categories et tarifs|ajouter au panier|nombre de billets ?:/.test(p)) return 'publique';
   if (info.periode && !tableau) return 'justificatif';
-  if (!tableau && /etat des ventes|justificatif/.test(p)) return 'etat';
-  if (!tableau && lignes.filter((l) => /\d/.test(texte(l)) && (classer(texte(l), info.source).cat || /\bcat [1-9]\b/.test(normaliser(texte(l))))).length >= 2 && !lignes.some((l) => ligneLibre(texte(l)) && !BILAN.test(plat(texte(l))))) return 'etat';
+  if (!tableau && (/etat des ventes|justificatif/.test(p) || lireEtat(lignes))) {
+    // Plusieurs dates en dehors de la ligne d'édition : le document couvre plusieurs séances
+    const jours = new Set(lignes.map((l) => plat(texte(l))).filter((x) => !EDITION.test(x)).flatMap(datesDe));
+    return jours.size > 1 ? 'justificatif' : lireEtat(lignes) ? 'etat' : 'illisible';
+  }
+  if (!tableau && lignes.filter((l) => /\d/.test(texte(l)) && (classer(texte(l), info.source).cat || /\bcat [1-9]\b/.test(normaliser(texte(l))))).length >= 2 && !lignes.some((l) => ligneLibre(texte(l)) && !BILAN.test(plat(texte(l))))) return lireEtat(lignes) ? 'etat' : 'illisible';
   return 'liste';
+}
+// Tableau de ventes : une ligne par catégorie avec la quantité vendue. Les détails par tarif, sans catégorie, sont ignorés.
+const entier = (t) => { const s = t.replace(/[lI|]/g, '1').replace(/[oO]/g, '0').replace(/\s/g, ''); return /^\d+$/.test(s) ? +s : null; };
+export function lireEtat(lignes) {
+  const milieu = (m) => m.x + m.w / 2, vend = /^(vendus?|places? vendues?|billets? vendus?|quantite vendue)$/;
+  const cats = new Map();
+  let c = null, total = null, montantTotal = null, details = 0;
+  for (const l of lignes) {
+    const ps = l.map((m) => plat(m.t).trim()), iv = ps.findIndex((t) => vend.test(t));
+    if (iv >= 0) { const im = ps.findIndex((t) => /^(ca|total|montant)\b/.test(t)); c = { v: milieu(l[iv]), m: im >= 0 ? l[im] : null, cat: ps.some((t) => /^(categorie|type de tarif|tarif)/.test(t)) }; continue; }
+    if (!c) continue;
+    const v = l.map((m) => [Math.abs(milieu(m) - c.v), entier(m.t)]).filter(([d, n]) => d < 28 && n !== null).sort((a, b) => a[0] - b[0])[0]?.[1] ?? null;
+    const dernier = l.at(-1), m = c.m && milieu(dernier) > c.v + 28 && /[.,]\d\d/.test(dernier.t) ? montant(dernier.t.replace(/(\d)[^\d.,]+(?=\d{3}[.,])/g, '$1')) : null;
+    if (!c.cat) { if (total === null && v !== null) total = v; continue; }
+    if (BILAN.test(plat(texte(l)))) { if (v !== null) total ??= v; if (m !== null) montantTotal ??= m; continue; }
+    const libelle = l[0].t, connu = classer(libelle, 'fnac').cat || /\bcat [1-9]\b/.test(normaliser(libelle));
+    if (!connu) { if (v !== null) details += v; continue; }
+    const k = normaliser(libelle), x = cats.get(k) || { libelle, n: 0, montant: 0, incomplet: false };
+    if (v === null) x.incomplet = true; else x.n += v;
+    if (m !== null) x.montant += m;
+    cats.set(k, x);
+  }
+  if (!cats.size) return null;
+  const liste = [...cats.values()], somme = liste.reduce((t, x) => t + x.n, 0), ca = Math.round(liste.reduce((t, x) => t + x.montant, 0) * 100) / 100, p = plat(lignes.map(texte).join(' '));
+  return { cats: liste, total: total ?? (details || null), somme, montant: montantTotal ?? (ca || null), ressemble: /nature de clientele/.test(p) && /[jt]auge/.test(p) ? 'ticketmaster' : null };
 }
 function lireAnnonce(p, a) {
   const c = p.match(/\b(\d+) (?:commandes?|reservations?)\b/), n = p.match(/\b(\d+) (?:places?|billets?)\b(?! (?:offerte?|achetee?|gratuite?))/), m = p.match(/(\d[\d ]*(?:[.,]\d{1,2})? ?(?:€|eur)(?:\d\d\b)?)/);
@@ -212,7 +267,7 @@ function fusionner(rows) {
   for (const r of rows) {
     const k = `${r.ref}|${plat(r.nom)}|${r.cat || normaliser(r.libelle)}|${r.annule}`;
     const v = r.ref && m.get(k);
-    if (v) { v.n += r.n; if (r.montant !== null) v.montant = Math.round(((v.montant || 0) + r.montant) * 100) / 100; } else m.set(r.ref ? k : Symbol(k), { ...r });
+    if (v) { v.n += r.n; if (r.enfants !== undefined) v.enfants = (v.enfants || 0) + r.enfants; if (r.montant !== null) v.montant = Math.round(((v.montant || 0) + r.montant) * 100) / 100; } else m.set(r.ref ? k : Symbol(k), { ...r });
   }
   return [...m.values()];
 }
@@ -238,7 +293,10 @@ export function rapprocher(doc, rows, source) {
 export function importer(doc, venue, lignes, source, placer = true) {
   let d = doc;
   for (const { r, g, etat } of lignes) if (etat === 'modifie' && r.cat) d = editReservation(d, venue, d.groups.find((x) => x.id === g.id), { n: { [r.cat]: r.n }, ...(r.montant !== null ? { montant: r.montant } : {}) });
-  const neufs = lignes.filter((l) => l.etat === 'nouveau' && l.r.cat && l.r.n > 0).map(({ r }) => ({ name: r.nom, ref: r.ref, note: r.note, montant: r.montant, libelle: r.libelle || '', importe: true, source, pay: SOURCES[source].pay, n: { [r.cat]: r.n } }));
+  const neufs = lignes.filter((l) => l.etat === 'nouveau' && l.r.cat && l.r.n > 0).map(({ r }) => ({ name: r.nom, ref: r.ref, note: r.note, enfants: r.enfants, montant: r.montant, libelle: r.libelle || '', importe: true, source, pay: SOURCES[source].pay, n: { [r.cat]: r.n } }));
+  // Ces noms étaient peut-être déjà comptés dans les ventes sans nom du même revendeur : on les en retire d'abord
+  const bloc = contingentDe(d, source);
+  if (bloc && neufs.length) { const aVenir = {}; for (const x of neufs) for (const c in x.n) aVenir[LINES[c].cat] = (aVenir[LINES[c].cat] || 0) + x.n[c]; d = poserContingent(d, venue, source, bloc.contingent, { aVenir }); }
   if (neufs.length) d = addReservations(d, venue, neufs, { place: placer }).doc;
   return { doc: d, ajoutees: neufs.length, modifiees: lignes.filter((l) => l.etat === 'modifie' && l.r.cat).length, places: seatsOf };
 }

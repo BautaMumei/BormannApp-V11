@@ -95,7 +95,9 @@ export const typeAuto = (source, n, nom) => (source === 'groupe' || n >= 12 || e
 const quiDe = (seats) => (id) => seats[id]?.split(':')[0];
 const takenOf = (doc) => new Set([...Object.keys(doc.seats), ...doc.blocked]);
 
-const typesDe = (doc) => Object.fromEntries(doc.groups.map((g) => [g.id, g.type]));
+// Un bloc de ventes sans nom n'est pas un vrai groupe : il ne compte pas dans « côtés pris par les groupes »
+export const typeDe = (g) => (g.contingent ? 'contingent' : g.type);
+const typesDe = (doc) => Object.fromEntries(doc.groups.map((g) => [g.id, typeDe(g)]));
 const optsDe = (doc) => ({ ...doc.opts, types: typesDe(doc) });
 
 function fill(doc, venue, g) {
@@ -123,7 +125,7 @@ export function addReservations(doc, venue, list, { place = true } = {}) {
     return {
       id: uid(), num: num0 + i, name: x.name || `${source === 'groupe' ? 'Groupe' : 'Client'} ${num0 + i}`, type: x.type || typeAuto(source, sum(n), x.name),
       n, source, pay: x.pay || SOURCES[source].pay, ref: x.ref || '', note: x.note || '', here: Math.min(x.here || 0, sum(n)), seated: false, absent: 0, locked: false,
-      montant: x.montant ?? null, rembourse: null, importe: !!x.importe, ...(x.libelle ? { libelle: x.libelle } : {}),
+      montant: x.montant ?? null, rembourse: null, importe: !!x.importe, ...(x.libelle ? { libelle: x.libelle } : {}), ...(x.contingent ? { contingent: x.contingent, declare: x.declare ?? null } : {}), ...(x.enfants !== null && x.enfants !== undefined ? { enfants: x.enfants } : {}),
     };
   });
   let d = { ...doc, groups: [...doc.groups, ...groups] };
@@ -243,6 +245,10 @@ export function release(doc, venue, g) {
 export const restore = (doc, venue, g) => fill(patchGroup(doc, g.id, { absent: 0 }), venue, { ...g, absent: 0 });
 
 /* ---------- compteurs ---------- */
+// Adultes et enfants, quand c'est précisé (site officiel). null si on ne sait pas.
+export const publicDe = (g) => { if (g.enfants === null || g.enfants === undefined) return null; const e = Math.min(sum(g.n), +g.enfants || 0); return { adultes: sum(g.n) - e, enfants: e }; };
+export const publicTexte = (g) => { const p = publicDe(g); return p ? [p.adultes && plural(p.adultes, 'adulte'), p.enfants && plural(p.enfants, 'enfant')].filter(Boolean).join(', ') : ''; };
+
 export function stats(doc, venue) {
   const blocked = new Set(doc.blocked);
   const cats = Object.fromEntries(CAT_KEYS.map((c) => {
@@ -251,13 +257,15 @@ export function stats(doc, venue) {
     return [c, { cap: all.length, free: free.length, back: isGradin(c) ? free.filter((s) => s.row > 1).length : free.length, reserved: 0, here: 0 }];
   }));
   const add = (k) => CAT_KEYS.reduce((t, c) => t + cats[c][k], 0);
-  const t = { reserved: 0, revendeur: 0, site: 0, caisse: 0, groupe: 0, avance: 0, place: 0, non: 0, here: 0, seated: 0, expected: 0, absent: 0, missing: 0 };
+  const t = { reserved: 0, revendeur: 0, site: 0, caisse: 0, groupe: 0, avance: 0, place: 0, non: 0, here: 0, seated: 0, expected: 0, absent: 0, missing: 0, sansNom: 0, adultes: 0, enfants: 0, nonPrecise: 0 };
   const sources = {};
   for (const g of doc.groups) {
     const n = sum(g.n);
     t.reserved += n;
     t[SOURCES[g.source].famille] += n;
     t[g.pay] += n;
+    if (g.contingent) t.sansNom += n;
+    if (g.source === 'site') { const p = publicDe(g); if (p) { t.adultes += p.adultes; t.enfants += p.enfants; } else t.nonPrecise += n; }
     t.here += g.here;
     if (g.seated) t.seated += g.here;
     t.expected += expected(g);

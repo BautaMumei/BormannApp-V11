@@ -35,6 +35,7 @@ export function ReservationForm({ initial, stats, onSubmit, label, source: sourc
   const [montant, setMontant] = useState(initial?.montant ?? '');
   const [rembourse, setRembourse] = useState(initial?.rembourse ?? '');
   const euros = (v) => (v === '' ? null : Math.max(0, +v || 0));
+  const [enfants, setEnfants] = useState(initial?.enfants ?? '');
   const [place, setPlace] = useState(true);
   const pickSource = (k) => { setSource(k); setPay(SOURCES[k].pay); setType(null); };
   const [n, setN] = useState(() => Object.fromEntries(CAT_KEYS.map((c) => [c, initial?.n[c] || ''])));
@@ -47,7 +48,7 @@ export function ReservationForm({ initial, stats, onSubmit, label, source: sourc
   const genre = type || typeAuto(source, sum(nums), name);
   const setZone = (i, patch) => setZones(zones.map((z, j) => (j === i ? { ...z, ...patch } : z)));
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (sum(nums)) onSubmit({ name: name.trim() || initial?.name, type: genre, n: nums, source, pay, ref: ref.trim(), note: note.trim(), montant: euros(montant), rembourse: euros(rembourse) }, place); }}>
+    <form onSubmit={(e) => { e.preventDefault(); if (sum(nums)) onSubmit({ name: name.trim() || initial?.name, type: genre, n: nums, source, pay, ref: ref.trim(), note: note.trim(), montant: euros(montant), rembourse: euros(rembourse), enfants: enfants === '' ? null : Math.min(sum(nums), Math.max(0, Math.floor(+enfants) || 0)) }, place); }}>
       <label className="f">Nom<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Facultatif" autoFocus={!initial} enterKeyHint="next" /></label>
       <div className="two">
         <SourceSelect value={source} onChange={pickSource} />
@@ -61,6 +62,7 @@ export function ReservationForm({ initial, stats, onSubmit, label, source: sourc
           </label>
         ))}
       </div>
+      {(source === 'site' || enfants !== '') && <label className="f">Dont enfants, sur {plural(sum(nums), 'personne')}<input type="number" inputMode="numeric" min="0" max={sum(nums)} value={enfants} onChange={(e) => setEnfants(e.target.value)} placeholder="Non précisé" />{enfants !== '' && sum(nums) > 0 && <small>{plural(Math.max(0, sum(nums) - (+enfants || 0)), 'adulte')}, {plural(Math.min(sum(nums), +enfants || 0), 'enfant')}</small>}</label>}
       {zones.map((z, i) => (
         <div key={i} className="zrow">
           <select aria-label="Section" value={z.k} onChange={(e) => setZone(i, { k: e.target.value })}>{ZONE_KEYS.map((k) => <option key={k} value={k}>{k} : {LINES[k].label}</option>)}</select>
@@ -126,7 +128,7 @@ export function PasteForm({ onSubmit, source: source0 = 'groupe' }) {
         <textarea rows="6" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={'Groupe 1 : 65 côté, 30 B, 66 GF, 35 L\nÉcole Jean Moulin : 48 FCD, 6 GCCG\nAnniversaire Zoé : 12 B'} />
       </label>
       <details className="codes"><summary>Codes des sections</summary><dl><div><dt>B</dt><dd>Balcons</dd></div><div><dt>L</dt><dd>Loges</dd></div><div><dt>GF, GFC</dt><dd>comme F et FC</dd></div>{ZONE_KEYS.map((k) => <div key={k}><dt>{k}</dt><dd>{LINES[k].label}</dd></div>)}</dl></details>
-      {groups.length > 0 && <ul className="prev">{groups.map((g, i) => <li key={i}><b>{g.name || 'Sans nom'}</b> {describeN(g.n)}</li>)}</ul>}
+      {groups.length > 0 && <ul className="prev">{groups.map((g, i) => <li key={i}><b>{g.name || 'Sans nom'}</b> {describeN(g.n)}{g.enfants !== undefined && ` (dont ${plural(g.enfants, 'enfant')})`}</li>)}</ul>}
       {errors.length > 0 && <div className="miss"><b>À vérifier, tout n’a pas été compris :</b>{errors.map((e, i) => <span key={i}>{e}</span>)}</div>}
       <button className="btn gold big" disabled={!groups.length} onClick={() => onSubmit(groups.map((g) => ({ ...g, source })))}>Placer {groups.length ? plural(groups.length, 'réservation') : 'la liste'}</button>
     </div>

@@ -3,10 +3,12 @@ import { Jauge } from '../ui/Salle.jsx';
 import { FileUp, MoreHorizontal, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATS, CAT_KEYS, LINES } from '../core/venue.js';
-import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, toggleSeat, whereText } from '../core/seance.js';
+import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, publicTexte, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, today, toggleSeat, whereText } from '../core/seance.js';
 import { reglagesSpectacle } from '../core/programme.js';
 import { PALETTE } from '../core/stockage.js';
 import { prefs } from '../core/local.js';
+import { dansLaSemaine, suivi } from '../core/billetterie.js';
+import { ClientSansNom, VentesSansNom } from '../ui/SansNom.jsx';
 import { estimer } from '../core/finances.js';
 import { ClientForm, PasteForm, ReservationForm } from '../ui/forms.jsx';
 import ImportPdf from './ImportPdf.jsx';
@@ -21,6 +23,7 @@ const STATUTS = {
   regler: ['À régler', (g) => g.pay === 'non'],
   sans: ['Sans place', (g, doc, venue) => missing(doc, venue, g).length > 0],
   absents: ['Places libérées', (g) => g.absent > 0],
+  sansnom: ['Ventes sans nom', (g) => !!g.contingent],
 };
 // Ce que montrent les couleurs, dans la liste comme sur le plan
 const ARRIVEE = { attendu: ['Attendus', '#ff8c42'], partiel: ['En partie', '#ffd21f'], arrive: ['Arrivés', '#4cc9f0'], installe: ['Installés', '#7ae582'] };
@@ -48,8 +51,8 @@ export default function Accueil({ app }) {
   const { doc, venue, stats: s, change, say } = app;
   const [q, setQ] = useState('');
   const [f, setF] = useState(SANS_FILTRE);
-  const [sheet, setSheet] = useState(null); // 'client' | 'add' | 'import' | 'outils' | 'seance' | {edit} | {arrive}
-  const [importer, setImporter] = useState('pdf'); // 'pdf' | 'liste'
+  const [sheet, setSheet] = useState(app.target === 'importer' ? 'import' : null); // 'client' | 'add' | 'import' | 'outils' | 'seance' | {edit} | {arrive} | {sansnom}
+  const [importer, setImporter] = useState('pdf'); // 'pdf' | 'liste' | 'sansnom'
   const [mode, setMode] = useState(null); // outil du plan : 'move' | 'seats' | 'block'
   const [ligne, setLigne] = useState(null); // catégorie en cours de déplacement
   const [etendue, setEtendue] = useState('place');
@@ -128,6 +131,7 @@ export default function Accueil({ app }) {
     if (!await confirmer(`Libérer les places de ${plural(people(lateFree), 'personne')} du site officiel, non arrivées et non réglées ?`, 'Libérer')) return;
     change(lateFree.reduce((d, g) => release(d, venue, g).doc, doc), `Places libérées pour ${plural(lateFree.length, 'réservation')}.`);
   };
+  const aVerifier = doc.etat === 'preparation' && dansLaSemaine(doc.date, today()) ? suivi(doc, app.etat.fiches).filter((x) => x.etat === 'averifier').length : 0;
   const estimation = estimer(doc, app.docs);
   const active = (id) => doc.groups.find((g) => g.id === id);
   const arriver = (g) => change(setHere(doc, g, g.here + expected(g)), `${g.name} : arrivé${sum(g.n) > 1 ? 's' : ''}.`);
@@ -138,13 +142,14 @@ export default function Accueil({ app }) {
     const n = sum(g.n), wait = expected(g);
     return (
       <div className="card-act">
-        {wait > 0 && <button className="btn sm gold" onClick={() => arriver(g)}>{g.here ? `Les ${wait} autres` : n > 1 ? `Arrivés (${n})` : 'Arrivé'}</button>}
+        {g.contingent && <button className="btn sm gold" onClick={() => setSheet({ sansnom: g.id })}>Un client arrive</button>}
+        {wait > 0 && !g.contingent && <button className="btn sm gold" onClick={() => arriver(g)}>{g.here ? `Les ${wait} autres` : n > 1 ? `Arrivés (${n})` : 'Arrivé'}</button>}
         {g.pay === 'non' && <button className="btn sm" onClick={() => change(setPay(doc, g, 'place'), `${g.name} : réglé sur place.`)}>Encaissé</button>}
         {g.here > 0 && <button className="btn sm" onClick={() => change(setSeated(doc, g, !g.seated))}>{g.seated ? 'Pas encore installés' : 'Installés'}</button>}
-        {!bref && (n > 1 || g.here > 0) && <button className="btn sm" onClick={() => setSheet({ arrive: g.id })}>{g.here ? 'Corriger' : 'En partie'}</button>}
+        {!bref && !g.contingent && (n > 1 || g.here > 0) && <button className="btn sm" onClick={() => setSheet({ arrive: g.id })}>{g.here ? 'Corriger' : 'En partie'}</button>}
         {doc.etat === 'en_cours' && wait > 0 && <button className="btn sm" onClick={() => free1(g)}>Libérer</button>}
         {g.absent > 0 && <button className="btn sm" onClick={() => change(restore(doc, venue, g), `${g.name} : de nouveau attendus.`)}>Rétablir</button>}
-        {bref ? <><button className="btn sm" onClick={() => deplacer(g)}>Déplacer</button><button className="btn sm" onClick={() => setOnglet('liste')}>Plus</button></> : <button className="btn sm" onClick={() => setSheet({ edit: g.id })}>Modifier</button>}
+        {bref ? <><button className="btn sm" onClick={() => deplacer(g)}>Déplacer</button><button className="btn sm" onClick={() => setOnglet('liste')}>Plus</button></> : <button className="btn sm" onClick={() => { if (g.contingent) { setImporter('sansnom'); setSheet({ quantites: g.source }); } else setSheet({ edit: g.id }); }}>{g.contingent ? 'Quantités' : 'Modifier'}</button>}
       </div>
     );
   };
@@ -194,8 +199,9 @@ export default function Accueil({ app }) {
             <button className="btn" onClick={() => setSheet('import')}><FileUp size={19} aria-hidden="true" />Importer</button>
             <button className="btn" onClick={() => setSheet('seance')}><MoreHorizontal size={19} aria-hidden="true" />Séance</button>
           </div>
-          {(s.non > 0 || s.missing > 0) && <div className="g-alertes">
+          {(s.non > 0 || s.missing > 0 || aVerifier > 0) && <div className="g-alertes">
             {s.non > 0 && <button aria-pressed={f.statut === 'regler'} onClick={() => filtrer({ statut: f.statut === 'regler' ? '' : 'regler' })}>{plural(s.non, 'place')} à régler</button>}
+            {aVerifier > 0 && <button className="neutre" onClick={() => app.go('billetteries')}>{plural(aVerifier, 'billetterie')} à vérifier</button>}
             {s.missing > 0 && <button aria-pressed={f.statut === 'sans'} onClick={() => filtrer({ statut: f.statut === 'sans' ? '' : 'sans' })}>{plural(s.missing, 'personne')} sans place</button>}
             {s.missing > 0 && <button onClick={() => change(placeMissing(doc, venue), 'Places attribuées.')}>Les placer</button>}
           </div>}
@@ -233,16 +239,18 @@ export default function Accueil({ app }) {
                 <div className="rv-tete">
                   <button className="rv-main" aria-expanded={on} onClick={() => choisir(g)}>
                     <span className="num">{g.num}</span>
-                    <span className="who"><b>{g.name}</b><small><em><i style={{ background: FAMILLES[familleDe(g)].color }} />{court(g.source)}</em>{describeN(g.n)}{g.locked ? ', verrouillé' : ''}</small>
+                    <span className="who"><b>{g.name}</b><small><em><i style={{ background: FAMILLES[familleDe(g)].color }} />{court(g.source)}</em>{describeN(g.n)}{publicTexte(g) && ` (${publicTexte(g)})`}{g.locked ? ', verrouillé' : ''}</small>
                       {(g.pay === 'non' || g.seated || g.absent > 0 || !seats.length) && <span className="rv-etat">{g.pay === 'non' && <span className="pay non">À régler</span>}{g.seated && <span className="pay seated">Installés</span>}{g.absent > 0 && <span className="pay absent">{plural(g.absent, 'absent')}</span>}{!seats.length && !g.absent && <span className="pay absent">Sans place</span>}</span>}
                     </span>
                     <span className="tot">{g.here ? `${g.here}/${n}` : n}</span>
                   </button>
-                  {!on && wait > 0 && !g.here && <button className="btn sm" aria-label={`${g.name} : arrivé`} onClick={() => arriver(g)}>Arrivé</button>}
+                  {!on && g.contingent && <button className="btn sm" onClick={() => setSheet({ sansnom: g.id })}>Un client</button>}
+                  {!on && wait > 0 && !g.here && !g.contingent && <button className="btn sm" aria-label={`${g.name} : arrivé`} onClick={() => arriver(g)}>Arrivé</button>}
                 </div>
                 {on && <div className="rv-plus">
                   <p className="seats">{seats.length ? whereText(seats, venue) : 'Aucune place attribuée'}</p>
                   {(g.ref || g.pay !== 'non') && <p className="hint">{[g.ref && `N° ${g.ref}`, g.pay !== 'non' && PAY[g.pay].label].filter(Boolean).join(', ')}</p>}
+                  {g.contingent && <p className="hint">{plural(n, 'place')} encore sans nom, sur {sum(g.contingent)} vendues par {court(g.source)}. À l’arrivée d’un client, ses places sont prises dans ce bloc.</p>}
                   {g.note && <p className="note">{g.note}</p>}
                   {petit && onglet === 'liste' && seats.length > 0 && <button className="g-apercu nuit" onClick={() => surPlan(g)} aria-label="Voir sur le plan"><PlanSalle apercu venue={venue} doc={doc} colors={colors} selected={g.id} lumiere focus={{ seats, marge: 110 }} /><span>Ouvrir le plan</span></button>}
                   {missing(doc, venue, g).map(([c, k]) => <div key={c} className="miss"><b>{k} sans place en {LINES[c].label}.</b>{CAT_KEYS.filter((o) => o !== c && s.cats[o].free > 0).map((o) => <button key={o} className="btn sm" onClick={() => ailleurs(g, c, o, k)}>{Math.min(k, s.cats[o].free)} en {CATS[o].label}</button>)}</div>)}
@@ -276,9 +284,11 @@ export default function Accueil({ app }) {
       {sheet === 'client' && <Sheet title="Client à la caisse" onClose={() => setSheet(null)}><ClientForm stats={s} onSubmit={(g) => ajouter([g])} /></Sheet>}
       {sheet === 'add' && <Sheet title="Ajouter une réservation" onClose={() => setSheet(null)}><ReservationForm source={f.source || { site: 'site', revendeur: 'autre' }[f.famille] || 'groupe'} stats={s} label="Ajouter" onSubmit={(g, place) => ajouter([g], place)} /></Sheet>}
       {sheet === 'import' && <Sheet large title="Importer des réservations" onClose={() => setSheet(null)}>
-        <div className="seg">{[['pdf', 'PDF ou image'], ['liste', 'Coller une liste']].map(([k, t]) => <button key={k} className={importer === k ? 'on' : ''} aria-pressed={importer === k} onClick={() => setImporter(k)}>{t}</button>)}</div>
-        {importer === 'pdf' ? <ImportPdf app={app} onClose={() => { setSheet(null); setSel(null); setVue({ k: Date.now() }); }} /> : <PasteForm onSubmit={ajouter} />}
+        <div className="seg">{[['pdf', 'PDF ou image'], ['liste', 'Coller une liste'], ['sansnom', 'Ventes sans nom']].map(([k, t]) => <button key={k} className={importer === k ? 'on' : ''} aria-pressed={importer === k} onClick={() => setImporter(k)}>{t}</button>)}</div>
+        {importer === 'pdf' ? <ImportPdf app={app} onClose={() => { setSheet(null); setSel(null); setVue({ k: Date.now() }); }} /> : importer === 'liste' ? <PasteForm onSubmit={ajouter} /> : <VentesSansNom app={app} onClose={() => setSheet(null)} />}
       </Sheet>}
+      {sheet?.quantites && <Sheet title="Ventes sans nom" onClose={() => setSheet(null)}><VentesSansNom app={app} source={sheet.quantites} onClose={() => setSheet(null)} /></Sheet>}
+      {sheet?.sansnom && active(sheet.sansnom) && <ClientSansNom app={app} g={active(sheet.sansnom)} onClose={() => setSheet(null)} onFait={(r) => { setSheet(null); setQ(''); setF(SANS_FILTRE); if (petit) surPlan(r.group, r.doc); else { setSel(r.group.id); setVue({ k: Date.now() }); } }} />}
       {sheet === 'outils' && <Sheet title="Outils du plan" onClose={() => setSheet(null)}>
         <div className="g-menu">
           <button className="btn" onClick={reoptimiser} disabled={!doc.groups.length}>Réoptimiser le placement</button>
@@ -304,7 +314,7 @@ export default function Accueil({ app }) {
         <div className="figs">
           <Fig n={s.revendeur} t="par les revendeurs" /><Fig n={s.site} t="sur le site officiel" /><Fig n={s.caisse} t="en caisse" /><Fig n={s.groupe} t="groupes du bureau" />
           <Fig n={s.avance} t="prépayées" /><Fig n={s.place} t="réglées sur place" /><Fig n={s.assigned} t="attribuées sur le plan" /><Fig n={s.seated} t="installés" />
-          <Fig n={s.absent} t="absents" /><Fig n={s.blocked} t="condamnées" /><Fig n={`${s.rate} %`} t="de remplissage" />
+          <Fig n={s.absent} t="absents" /><Fig n={s.blocked} t="condamnées" /><Fig n={`${s.rate} %`} t="de remplissage" />{s.sansNom > 0 && <Fig n={s.sansNom} t="sans nom" />}{s.adultes + s.enfants > 0 && <><Fig n={s.adultes} t={s.adultes > 1 ? 'adultes du site' : 'adulte du site'} /><Fig n={s.enfants} t={s.enfants > 1 ? 'enfants du site' : 'enfant du site'} /></>}{s.nonPrecise > 0 && s.adultes + s.enfants > 0 && <Fig n={s.nonPrecise} t="du site, âge non précisé" />}
         </div>
         <div className="tables">
           <table><thead><tr><th>Origine</th><th>Réservées</th><th>Arrivés</th><th>Attendus</th></tr></thead><tbody>{Object.entries(s.sources).map(([k, x]) => <tr key={k}><td>{SOURCES[k].label}</td><td>{x.reserved}</td><td>{x.here}</td><td>{x.expected}</td></tr>)}</tbody></table>

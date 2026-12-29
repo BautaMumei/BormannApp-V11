@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getVenue } from '../src/core/venue.js';
 import * as S from '../src/core/seance.js';
+import * as K from '../src/core/contingent.js';
+import * as B from '../src/core/billetterie.js';
+import { parseList } from '../src/core/parse.js';
+import { cleanSeance } from '../src/core/stockage.js';
 import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/activites.js';
 import { estimer, frequentation, lireTarifs, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
 import { classer, indicePrix } from '../src/core/nomenclature.js';
@@ -240,7 +244,7 @@ test('Théâtre Online : récapitulatif lu, cumul vérifié, date de la représe
 test('documents à ne pas importer : page de vente, état des ventes, justificatif de période', () => {
   const g = (t) => { const r = interpreter(page(t.map((x) => [x]), [40])); return [r.genre, r.rows.length]; };
   assert.deepEqual(g(['ticketac.com', 'Nombre de billets 2', 'Choisissez votre catégorie', '1ère Catégorie Dès 33,10€', '2ème Catégorie Dès 24€']), ['publique', 0]);
-  assert.deepEqual(g(['Séance du 29/12/2026 15:00', 'CAT2 13 343,20 €', 'CAT3 8 160,00 €', 'CAT4 10 90,00 €', 'Total 31 480,40 €']), ['etat', 0]);
+  assert.deepEqual(g(['Séance du 29/12/2026 15:00', 'CAT2 13 343,20 €', 'CAT3 8 160,00 €', 'CAT4 10 90,00 €', 'Total 31 480,40 €']), ['illisible', 0]);
   assert.deepEqual(g(['France Billet', 'Séance : 16/09/2020 au 31/10/2020', 'Total 62 1 197,00 €']), ['justificatif', 0]);
 });
 
@@ -260,4 +264,65 @@ test('nouveaux revendeurs : lisibles par les V8 à V10, retrouvés en V11', () =
   assert.equal(lu.groups[0].source, 'theatreonline');
   const e2 = appliquer(e, comparer(lu, { ...lu, groups: [{ ...lu.groups[0], source: 'autre' }] }));
   assert.equal(composerTout(e2)[0].groups[0].source, 'autre');
+});
+
+const etatVentes = () => {
+  const m = (y, ...c) => c.map(([x, w, t]) => ({ x, w, t, y }));
+  return enLignes([...m(700, [148, 90, 'Libellé seance'], [327, 25, 'Date'], [401, 30, 'Vendu'], [451, 38, 'Réservé']), ...m(680, [34, 40, '1234567'], [85, 160, 'CIRQUE BORMANN MORENO ARBRE'], [293, 100, '29/12/2026 15:00:00'], [425, 10, '31'], [490, 5, '0']),
+    ...m(650, [44, 50, 'Categorie'], [112, 28, 'Jauge'], [159, 28, 'Libre'], [205, 90, 'Nature de clientèle'], [317, 50, 'Prix billet'], [386, 30, 'Vendu'], [436, 40, 'Réservé'], [560, 15, 'CA']),
+    ...[['CAT2', '13', '284,40', [['CE', '19,80', '8', '158,40'], ['REDUIT', '24,00', '2', '48,00'], ['TN', '26,00', '3', '78,00']]], ['CAT3', '8', '120,00', [['CE', '15,00', '8', '120,00']]], ['CAT4', '10', '76,00', [['CE', '8,00', '3', '24,00'], ['REDUIT', '7,00', '6', '42,00'], ['TN', '10,00', 'l', '10,00']]]]
+      .flatMap(([c, n, ca, det]) => [[[40, 29, c], [411, 10, n], [475, 5, '0'], [554, 31, ca]], ...det.map(([t, p, q, r]) => [[200, 20, t], [347, 24, p], [416, 5, q], [475, 5, '0'], [559, 26, r]])]).flatMap((l, i) => m(630 - i * 20, ...l))]);
+};
+test('état des ventes : sous-totaux par catégorie, détails non additionnés, revendeur jamais supposé', () => {
+  const r = interpreter(etatVentes());
+  assert.deepEqual([r.genre, r.source, r.date, r.heure, r.rows.length], ['etat', null, '2026-12-29', '15:00', 0]);
+  assert.deepEqual(r.etat.cats.map((c) => [c.libelle, c.n]), [['CAT2', 13], ['CAT3', 8], ['CAT4', 10]]);
+  assert.deepEqual([r.etat.total, r.etat.somme, r.etat.montant, r.etat.ressemble], [31, 31, 480.4, 'ticketmaster']);
+});
+
+test('ventes sans nom : un bloc par revendeur, noms retirés du bloc, client détaché', () => {
+  const vendu = { loge: 0, face: 13, cote: 8, balcon: 10 };
+  let d = K.poserContingent(S.newSeance({ date: '2026-12-29', blocked: CONDAMNEES }), V, 'ticketmaster', vendu, { total: 480.4 });
+  let g = K.contingentDe(d, 'ticketmaster');
+  assert.deepEqual([g.name, g.n, Object.keys(d.seats).length, g.pay], ['Ticketmaster, sans nom', { face: 13, cote: 8, balcon: 10 }, 31, 'avance']);
+  // Même état importé de nouveau, puis actualisé
+  assert.equal(K.poserContingent(d, V, 'ticketmaster', vendu, { total: 480.4 }).groups.length, 1);
+  assert.equal(S.sum(K.contingentDe(K.poserContingent(d, V, 'ticketmaster', { ...vendu, face: 15 }), 'ticketmaster').n), 33);
+  // Un client se présente : places d'un seul tenant, prises dans le bloc
+  const r = K.detacher(d, V, g, 'face', 4, { name: 'Fictif' });
+  assert.equal(new Set(r.seats.map((s) => `${s.sector.id}${s.row}`)).size, 1);
+  assert.ok(r.seats.every((s) => d.seats[s.id] === `${g.id}:face`));
+  assert.deepEqual([r.group.here, r.group.source, S.sum(K.contingentDe(r.doc, 'ticketmaster').n), Object.keys(r.doc.seats).length], [4, 'ticketmaster', 27, 31]);
+  assert.ok(K.detacher(d, V, g, 'face', 14).error);
+  // L'état revient identique : les 4 déjà accueillis ne sont pas recomptés
+  assert.equal(S.sum(K.contingentDe(K.poserContingent(r.doc, V, 'ticketmaster', vendu), 'ticketmaster').n), 27);
+  // Une liste avec des noms du même revendeur remplace une partie du bloc, celle d'un autre non
+  const noms = [{ nom: 'A', ref: '1', n: 5, cat: 'face', montant: null, note: '' }], ajoute = (s) => importer(d, V, rapprocher(d, noms, s).lignes, s).doc;
+  assert.equal(S.stats(ajoute('ticketmaster'), V).reserved, 31);
+  assert.equal(S.stats(ajoute('fnac'), V).reserved, 36);
+  // Tout est nominatif : le bloc disparaît. Réoptimiser garde tout le monde assis.
+  assert.equal(K.contingentDe(K.poserContingent(ajoute('ticketmaster'), V, 'ticketmaster', { face: 5 }), 'ticketmaster'), null);
+  assert.equal(S.stats(S.optimize(ajoute('fnac'), V).doc, V).missing, 0);
+  // Passage par la base et par une sauvegarde
+  const lu = composerTout(appliquer(vide(), comparer(null, d)))[0];
+  assert.deepEqual(lu.groups[0].contingent, vendu);
+  assert.deepEqual(cleanSeance(d).groups[0].contingent, vendu);
+});
+
+test('suivi des billetteries : sept jours, états et historique', () => {
+  let d = K.poserContingent(S.newSeance({ id: 's', date: '2026-12-31' }), V, 'ticketmaster', { face: 3 });
+  assert.deepEqual(B.semaine([d, { ...d, date: '2027-01-05' }, { ...d, date: '2026-12-29' }, { ...d, date: '2027-01-04' }], '2026-12-29').map((x) => x.date), ['2026-12-29', '2026-12-31', '2027-01-04']);
+  let e = appliquer(vide(), [B.noter({}, 's', 'ticketmaster', 'verifie', { par: 'Caisse', lu: { nom: 'etat.jpg', places: 3 } })]);
+  e = appliquer(e, [B.noter(e.fiches, 's', 'fnac', 'indispo'), B.noter(e.fiches, 's', 'ticketnet', 'aucune')]);
+  const s = Object.fromEntries(B.suivi(d, e.fiches).map((x) => [x.source, x]));
+  assert.deepEqual([s.ticketmaster.etat, s.ticketmaster.sansNom, s.ticketmaster.imports.length, s.fnac.etat, s.ticketnet.etat, s.site.etat], ['verifie', 3, 1, 'indispo', 'aucune', 'averifier']);
+});
+
+test('adultes et enfants du site officiel', () => {
+  const { groups, errors } = parseList('Fictif : 2 adultes, 1 enfant en face\nTest 3 adultes et 2 enfants en loge\nAutre 4 balcon\nClasse : 20 enfants en côté');
+  assert.deepEqual([groups.map((g) => [g.n, g.enfants]), errors], [[[{ face: 3 }, 1], [{ loge: 5 }, 2], [{ balcon: 4 }, undefined], [{ cote: 20 }, 20]], []]);
+  const d = S.addReservations(S.newSeance({}), V, groups.map((g) => ({ ...g, source: 'site' }))).doc;
+  assert.equal(S.publicTexte(d.groups[0]), '2 adultes, 1 enfant');
+  const s = S.stats(d, V);
+  assert.deepEqual([s.adultes, s.enfants, s.nonPrecise], [5, 23, 4]);
 });
