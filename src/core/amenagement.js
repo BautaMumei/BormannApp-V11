@@ -20,6 +20,7 @@ export const OBJETS = {
   scene: { nom: 'Scène', w: 6, h: 3, places: 0, couleur: '#8a5a2b' },
   danse: { nom: 'Piste de danse', w: 6, h: 6, places: 0, couleur: '#7f6ad8' },
   dj: { nom: 'Table DJ', w: 2, h: 0.8, places: 0, couleur: '#4aa3c7' },
+  av: { nom: 'Table audiovisuelle', w: 2, h: 0.8, places: 0, couleur: '#7fb8ff', muet: true },
   regie: { nom: 'Régie', w: 2.5, h: 1.2, places: 0, couleur: '#4aa3c7' },
   ecran: { nom: 'Écran', w: 4, h: 0.3, places: 0, couleur: '#dfe8ff' },
   enceinte: { nom: 'Enceinte', w: 0.6, h: 0.6, places: 0, couleur: '#333a55' },
@@ -134,26 +135,43 @@ export function nettoyer(p) {
   return { loge: Math.round(borne(x.loge, 0, 12, 6)), zones, objets, espaces: Array.isArray(x.espaces) ? x.espaces.filter((k) => Object.hasOwn(ESPACES, k)) : ['chapiteau'], pont: x.pont ? { largeur: borne(x.pont.largeur, 0.8, 4, 2) } : null };
 }
 const listeRangs = (l, permis) => Array.isArray(l) && l.length <= 6 && l.every((r) => permis.includes(r));
-// Condamnés pendant tout le spectacle ARBRE, et sans doute les suivants : retirés tant qu'on ne les remet pas
-export const RETIRES = ['arriere_gauche', 'arriere_droit', 'loge-0g', 'loge-0d'];
+// Tout l'arrière est condamné pendant le spectacle ARBRE, et sans doute les suivants : gradins, loges 0 et balcons au-dessus
+export const ARRIERE = ['arriere_gauche', 'arriere_droit', 'loge-0g', 'loge-0d', ...['14', '15', '16'].flatMap((n) => [`balcon-${n}G`, `balcon-${n}D`])];
+// Pour un événement, aucun balcon n'accueille de public, sauf si on les ouvre
+const BALCONS = Array.from({ length: 13 }, (_, i) => [`balcon-${i + 1}G`, `balcon-${i + 1}D`]).flat();
+export const RETIRES = [...ARRIERE, ...BALCONS];
+export const BALCON_DJ = ['balcon-1G'], BALCONS_AV = ['balcon-1D', 'balcon-2D', 'balcon-3D'];
+export const balconsOuverts = (plan) => BALCONS.some((id) => plan.zones[id] !== 'retire');
+const occupes = (plan) => [...(surBalcon(plan, 'dj').length ? BALCON_DJ : []), ...(surBalcon(plan, 'av').length ? BALCONS_AV : [])];
+// Ouvre ou ferme au public tous les balcons, sauf ceux de l'arrière et ceux qui portent du matériel
+export const ouvrirBalcons = (plan, oui) => { const pris = occupes(plan); return { ...plan, zones: { ...plan.zones, ...Object.fromEntries(BALCONS.map((id) => [id, oui && !pris.includes(id) ? 'sieges' : 'retire'])) } }; };
+export const surBalcon = (plan, t) => plan.objets.filter((o) => { const r = Math.hypot(o.x, o.y); return o.t === t && r > 14 && r < 16.5; });
+// Pose (ou retire) une table au milieu de chaque balcon indiqué, face à la piste
+export function equiperBalcons(venue, plan, t, ids, oui, nom = '') {
+  const la = new Set(surBalcon(plan, t).map((o) => o.id)), objets = plan.objets.filter((o) => !la.has(o.id));
+  if (!oui) return { ...plan, objets };
+  const tables = ids.map((id, i) => { const s = venue.sectors.find((x) => x.id === id), d = (s.a0 + s.a1) / 2, a = (d * Math.PI) / 180, r = echelle((s.r0 + s.r1) / 2) / metre(); return objet(t, +(Math.cos(a) * r).toFixed(2), +(Math.sin(a) * r).toFixed(2), { r: (((Math.round(d) + 90) % 180) + 180) % 180, nom: i === ids.length >> 1 ? nom : '' }); });
+  return { ...plan, objets: [...objets, ...tables], zones: { ...plan.zones, ...Object.fromEntries(ids.map((id) => [id, 'retire'])) } };
+}
 export const planVide = () => ({ espaces: ['chapiteau'], pont: null, loge: 6, zones: Object.fromEntries(RETIRES.map((id) => [id, 'retire'])), objets: [] });
 // Ce que devient une loge ou un balcon
 export const ETATS_ZONE = { sieges: 'Sièges', tables: 'Tables', retire: 'Retiré' };
 // Un gradin a un état de plus : les tables restent, les chaises laissent place à des barres verticales
 // plantées dans les trous des baquets, pour que le public ne trébuche pas sur les embases.
-export const ETATS_GRADIN = { sieges: 'Chaises', tables: 'Tables et chaises', barres: 'Tables sans chaises', retire: 'Retiré' };
+export const ETATS_GRADIN = { sieges: 'Chaises', tables: 'Tables et chaises', barres: 'Barres uniquement', retire: 'Retiré' };
 export const RANGS_GRADIN = [1, 2, 3, 4, 5, 6];
 
 // Rangs où l'on peut poser une table nappée. Les convives s'assoient au rang de derrière, face à la piste.
 export const RANGS_TABLE = [1, 3, 5];
-const SANS_CHAISES = { t: RANGS_TABLE, b: [2, 4, 6] };
 export const estGradin = (s) => s.cat === 'face' || s.cat === 'cote';
 export const enTables = (s) => (estGradin(s) ? RANGS_TABLE : 'tables');
 // État d'un gradin : 'sieges', 'retire', [rangs en tables] ou { t: rangs en tables, b: rangs en barres }
 export const rangsTable = (etat) => (Array.isArray(etat) ? etat : etat === 'tables' ? RANGS_TABLE : etat?.t || []);
 export const rangsBarres = (etat) => (etat && typeof etat === 'object' && !Array.isArray(etat) ? etat.b.filter((r) => !etat.t.includes(r)) : []);
 export const etatDe = (etat) => (etat && typeof etat === 'object' ? (rangsBarres(etat).length ? 'barres' : rangsTable(etat).length ? 'tables' : 'sieges') : etat || 'sieges');
-export const etatChoisi = (s, k) => (k === 'tables' ? enTables(s) : k === 'barres' ? SANS_CHAISES : k);
+export const etatChoisi = (s, k) => (k === 'tables' ? enTables(s) : k === 'barres' ? { t: [], b: RANGS_GRADIN.slice(0, s.rows.length) } : k);
+// Le choix rapide qui correspond à la zone ; null quand elle a été réglée rang par rang
+export const choixRapide = (s, etat) => { const e = etatDe(etat); return !estGradin(s) || e === 'retire' || e === 'sieges' ? e : [...rangsTable(etat)].join() === RANGS_TABLE.join() && !rangsBarres(etat).length ? 'tables' : rangsBarres(etat).length === s.rows.length ? 'barres' : null; };
 // Change un seul rang : 'chaises', 'table' ou 'barres'
 export function poserRang(etat, r, quoi) {
   const t = rangsTable(etat).filter((x) => x !== r), b = rangsBarres(etat).filter((x) => x !== r);
@@ -189,14 +207,15 @@ export function resumeSalle(venue, plan, lettres) {
 export const capaciteZone = (s, etat, plan) => { const d = detailZone(s, etat, plan); return d.couverts + d.sieges; };
 export const capacite = (venue, plan, lieu = LIEU) => {
   let couverts = 0, sieges = 0;
+  const cats = { loge: 0, face: 0, cote: 0, balcon: 0 };
   if (espacesDe(plan).includes('chapiteau')) {
     for (const s of venue.sectors) {
       if (plan.pont && LOGES_PONT.includes(s.id)) continue;
-      const d = detailZone(s, plan.zones[s.id], plan); couverts += d.couverts; sieges += d.sieges;
+      const d = detailZone(s, plan.zones[s.id], plan); couverts += d.couverts; sieges += d.sieges; cats[s.cat] += d.couverts + d.sieges;
     }
   }
   const zones = couverts + sieges, objets = visibles(plan, lieu).reduce((t, o) => t + (+o.places || 0), 0);
-  return { couverts, sieges, zones, objets, total: zones + objets };
+  return { couverts, sieges, cats, zones, objets, total: zones + objets };
 };
 export function numeroter(plan) {
   let i = 0;
@@ -209,7 +228,6 @@ const tout = (venue, f) => ({ ...planVide(), zones: { ...Object.fromEntries(venu
 export const MODELES = {
   'Spectacle classique': () => planVide(),
   'Dîner-spectacle': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : enTables(s))),
-  'Dîner-spectacle, gradins sans chaises': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : estGradin(s) ? SANS_CHAISES : enTables(s))),
   'Cocktail ou conférence': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : 'sieges')),
   'Soirée, loges en tables': (v) => tout(v, (s) => (s.cat === 'loge' ? 'tables' : s.cat === 'balcon' ? 'retire' : 'sieges')),
 };

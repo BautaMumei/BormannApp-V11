@@ -10,7 +10,7 @@ import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/act
 import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
-import { ABORDS, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
+import { ABORDS, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
 import { CONDAMNEES, dates, materialiser, prevu, programme, reglagesSpectacle } from '../src/core/programme.js';
 import * as C from '../src/core/commerce.js';
 import * as P from '../src/core/personnel.js';
@@ -66,7 +66,7 @@ test('calendrier : conflits de personnes et de matériel, grille', () => {
 });
 
 test('aménagement : capacités et numérotation', () => {
-  assert.equal(capacite(V, planVide()).total, 906 - 2 * 31 - 2 * 5, 'gradins arrière et loges 0 retirés');
+  assert.equal(capacite(V, planVide()).total, 906 - 2 * 31 - 2 * 5 - 32 * 8, 'arrière, loges 0 et balcons retirés');
   const d = capacite(V, MODELES['Dîner-spectacle'](V));
   assert.ok(d.total > 200 && d.total < 450, String(d.total));
   const g = V.parCode.FDA1.sector, z = (l) => detailZone(g, l, planVide());
@@ -352,6 +352,7 @@ test('plan : les modèles ne règlent que la salle, arrière et loges 0 retirés
   for (const [nom, f] of Object.entries(MODELES)) { const p = f(V); assert.deepEqual(p.objets, [], nom); for (const z of RETIRES) assert.equal(p.zones[z], 'retire', nom); assert.deepEqual(nettoyer(p).zones, p.zones, nom); }
 });
 
+const SANS = (v) => { const p = MODELES['Dîner-spectacle'](v); return { ...p, zones: Object.fromEntries(Object.entries(p.zones).map(([k, z]) => [k, Array.isArray(z) ? { t: [1, 3, 5], b: [2, 4, 6] } : z])) }; };
 test('plan : tables gardées, chaises remplacées par des barres, rang par rang', () => {
   const g = V.parCode.FDA1.sector, z = (l) => detailZone(g, l, planVide());
   assert.deepEqual(z({ t: [1, 3, 5], b: [2, 4, 6] }), { couverts: 0, sieges: 0 });
@@ -364,7 +365,7 @@ test('plan : tables gardées, chaises remplacées par des barres, rang par rang'
   assert.deepEqual(poserRang(e, 2, 'chaises'), [1]);
   assert.equal(poserRang([1], 1, 'chaises'), 'sieges');
   assert.deepEqual(nettoyer({ zones: { a: { t: [1], b: [2] }, b: { t: [2], b: [] }, c: { t: [1] }, d: { t: [1], b: [9] } } }).zones, { a: { t: [1], b: [2] } });
-  assert.ok(resumeSalle(V, MODELES['Dîner-spectacle, gradins sans chaises'](V), 'ABCDEF').some((x) => x.type === 'Gradins' && x.quoi === 'tables aux rangs A, C, E, barres à la place des chaises aux rangs B, D, F'));
+  assert.ok(resumeSalle(V, SANS(V), 'ABCDEF').some((x) => x.type === 'Gradins' && x.quoi === 'tables aux rangs A, C, E, barres à la place des chaises aux rangs B, D, F'));
 });
 
 test('coursives : nombre de tables traiteurs, celles déplacées restent, une table au vestiaire', () => {
@@ -381,7 +382,7 @@ test('coursives : nombre de tables traiteurs, celles déplacées restent, une ta
 });
 
 test('lien client : plan entier dans le lien, sans noms de groupes, résiste aux liens abîmés', () => {
-  const plan = { ...MODELES['Dîner-spectacle, gradins sans chaises'](V), espaces: ['chapiteau', 'hall'], objets: [...hallHabituel(LIEU), objet('ronde', 1, 2, { nom: 'Table 1', groupe: 'Famille Secrète' })] };
+  const plan = { ...SANS(V), espaces: ['chapiteau', 'hall'], objets: [...hallHabituel(LIEU), objet('ronde', 1, 2, { nom: 'Table 1', groupe: 'Famille Secrète' })] };
   const x = { plan, lieu: LIEU, titre: 'Gala fictif', date: '2027-01-08', pax: 120 }, texte = plierPlan(x), d = deplierPlan(texte);
   assert.deepEqual([d.titre, d.date, d.pax, d.plan.zones, d.plan.objets.length], ['Gala fictif', '2027-01-08', 120, plan.zones, plan.objets.length]);
   assert.deepEqual(capacite(V, d.plan, d.lieu), capacite(V, plan, LIEU));
@@ -389,4 +390,24 @@ test('lien client : plan entier dans le lien, sans noms de groupes, résiste aux
   assert.equal(deplierPlan(plierPlan({ ...x, groupes: true })).plan.objets.at(-1).groupe, 'Famille Secrète');
   assert.ok(texte.length < 4000, String(texte.length));
   for (const t of ['', 'abc', texte.slice(0, 200)]) assert.equal(deplierPlan(t), null);
+});
+
+test('plan : balcons fermés au public, ouverture, DJ et audiovisuel', () => {
+  let p = planVide();
+  assert.deepEqual([balconsOuverts(p), capacite(V, p).cats], [false, { loge: 120, face: 280, cote: 178, balcon: 0 }]);
+  p = equiperBalcons(V, p, 'av', BALCONS_AV, true, 'Audiovisuel');
+  p = equiperBalcons(V, p, 'dj', BALCON_DJ, true);
+  assert.deepEqual([surBalcon(p, 'av').length, surBalcon(p, 'dj').length, p.objets.filter((o) => o.nom).length], [3, 1, 1]);
+  assert.ok(surBalcon(p, 'dj')[0].x < 0 && surBalcon(p, 'av').every((o) => o.x > 0 && o.y > 0), 'de part et d’autre de la régie');
+  p = ouvrirBalcons(p, true);
+  assert.equal(capacite(V, p).cats.balcon, (26 - 4) * 8, 'ni l’arrière, ni les balcons équipés');
+  assert.equal(capacite(V, ouvrirBalcons(p, false)).cats.balcon, 0);
+  assert.equal(equiperBalcons(V, p, 'av', BALCONS_AV, false).objets.length, 1);
+  assert.equal(nettoyer(p).objets.length, 4);
+});
+
+test('gradins : barres uniquement, choix rapide reconnu', () => {
+  const g = V.parCode.FDA1.sector, b = etatChoisi(g, 'barres');
+  assert.deepEqual(detailZone(g, b, planVide()), { couverts: 0, sieges: 0 });
+  assert.deepEqual([b, [1, 3, 5], 'sieges', 'retire', [1], { t: [1], b: [2] }].map((e) => choixRapide(g, e)), ['barres', 'tables', 'sieges', 'retire', null, null]);
 });

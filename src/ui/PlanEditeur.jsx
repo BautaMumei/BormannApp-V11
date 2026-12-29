@@ -1,8 +1,8 @@
 // Éditeur de plan de salle. lecture : le même plan, à regarder et télécharger, sans rien pouvoir changer (page du client).
 import { confirmer, demander } from './dialogue.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { ESPACES, ETATS_GRADIN, ETATS_ZONE, LIEU, MAX_TRAITEURS, MODELES, OBJETS, RANGS_GRADIN, RANGS_TABLE, RETIRES, cadre, caler, capacite, hallHabituel, detailZone, espaceDe, espacesDe, etatChoisi, etatDe, etatRang, metre, nettoyer, numeroter, objet, planVide, poserRang, rangsBarres, rangsTable, reglerTraiteurs, tableVestiaire, traiteurs } from '../core/amenagement.js';
-import { RANGS } from '../core/venue.js';
+import { ARRIERE, BALCONS_AV, BALCON_DJ, ESPACES, ETATS_GRADIN, ETATS_ZONE, LIEU, MAX_TRAITEURS, MODELES, OBJETS, RANGS_GRADIN, RANGS_TABLE, balconsOuverts, cadre, caler, capacite, choixRapide, equiperBalcons, hallHabituel, detailZone, espaceDe, espacesDe, etatChoisi, etatDe, etatRang, metre, nettoyer, numeroter, objet, ouvrirBalcons, planVide, poserRang, rangsBarres, rangsTable, reglerTraiteurs, surBalcon, tableVestiaire, traiteurs } from '../core/amenagement.js';
+import { CATS, CAT_KEYS, RANGS } from '../core/venue.js';
 import { plural } from '../core/seance.js';
 import Dessin, { gradin } from './Dessin.jsx';
 import Sheet from './Sheet.jsx';
@@ -109,8 +109,8 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
     <label className="f">Tables dans la coursive traiteurs<input type="number" inputMode="numeric" min="0" max={MAX_TRAITEURS} value={nbTraiteurs} onChange={(e) => changer(reglerTraiteurs(plan, lieu, e.target.value))} /></label>
     <label className="check"><input type="checkbox" checked={vestiaire.length > 0} onChange={(e) => changer({ ...plan, objets: e.target.checked ? [...plan.objets, tableVestiaire(lieu)] : plan.objets.filter((x) => !vestiaire.includes(x)) })} />Table d’accueil dans la coursive vestiaires</label>
   </>;
-  // « Tout en côté » ne remet pas les gradins arrière ni les loges 0G et 0D, sauf si l'on part justement de l'un d'eux
-  const memes = (f) => venue.sectors.filter((s) => f(s) && (!RETIRES.includes(s.id) || RETIRES.includes(zone))).map((s) => s.id);
+  // « Tout en côté » ne remet rien à l'arrière, sauf si l'on part justement de l'un d'eux
+  const memes = (f) => venue.sectors.filter((s) => f(s) && (!ARRIERE.includes(s.id) || ARRIERE.includes(zone))).map((s) => s.id);
   const barres = venue.sectors.some((s) => rangsBarres(plan.zones[s.id]).length && etatDe(plan.zones[s.id]) !== 'retire'), nappes = venue.sectors.some((s) => ['tables', 'barres'].includes(etatDe(plan.zones[s.id])));
 
   return (
@@ -128,11 +128,14 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
         {!lecture && pax > cap.total && <p className="alert am-alerte">Il manque {pax - cap.total} places pour les {pax} participants prévus.</p>}
       </div>
       <div className="am-corps">
-        <div className="plan nuit">
+        <div className="am-plan nuit">
+          <div className="g-dispo" aria-label="Places assises">{actifs.includes('chapiteau') && CAT_KEYS.map((c) => <span key={c}><i style={{ background: CATS[c].color }} />{CATS[c].label}<b>{cap.cats[c]}</b></span>)}{cap.objets > 0 && <span><i style={{ background: '#fff3dc' }} />Tables ajoutées<b>{cap.objets}</b></span>}<span>Places assises<b>{cap.total}</b></span></div>
+          <div className="plan">
           <svg ref={svg} className="plan-svg" viewBox={`${vue.x} ${vue.y} ${vue.w} ${vue.h}`} onPointerDown={bas} onPointerMove={glisse} onPointerUp={haut} onPointerCancel={haut} role="img" aria-label="Plan d’aménagement">
             <Dessin venue={venue} plan={plan} lieu={lieu} sel={sel} zone={zone} espace={espace} />
           </svg>
           <div className="plan-zoom"><button onClick={() => zoomer(0.7)} aria-label="Agrandir">+</button><button onClick={() => zoomer(1.45)} aria-label="Réduire">−</button></div>
+          </div>
         </div>
         <div className="am-panneau">
           {lecture ? (
@@ -158,11 +161,8 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
           ) : z ? (
             <>
               <h3>{z.label}</h3><p className="hint">{plural(dz.couverts, 'personne')} à table, {plural(dz.sieges, 'siège')}</p>
-              <div className={`seg ${gradin(z) ? 'deux' : ''}`}>{Object.entries(gradin(z) ? ETATS_GRADIN : ETATS_ZONE).map(([k, t]) => <button key={k} aria-pressed={etatDe(plan.zones[zone]) === k} className={etatDe(plan.zones[zone]) === k ? 'on' : ''} onClick={() => poserZone([zone], etatChoisi(z, k))}>{t}</button>)}</div>
-              {gradin(z) && etatDe(plan.zones[zone]) !== 'retire' && <>
-                <p className="hint">Rang par rang, A étant le plus près de la piste. Les convives s’assoient sur les chaises juste derrière une table. Les barres remplacent un rang de chaises, pour éviter de trébucher sur les embases.</p>
-                <div className="am-rangs">{RANGS_GRADIN.slice(0, z.rows.length).map((r) => <div key={r}><b>Rang {RANGS[r - 1]}</b><div className="seg">{[['chaises', 'Chaises'], ...(RANGS_TABLE.includes(r) ? [['table', 'Table']] : []), ['barres', 'Barres']].map(([k, t]) => <button key={k} aria-pressed={etatRang(plan.zones[zone], r) === k} className={etatRang(plan.zones[zone], r) === k ? 'on' : ''} onClick={() => poserZone([zone], poserRang(plan.zones[zone], r, k))}>{t}</button>)}</div></div>)}</div>
-              </>}
+              <div className={`seg ${gradin(z) ? 'deux' : ''}`}>{Object.entries(gradin(z) ? ETATS_GRADIN : ETATS_ZONE).map(([k, t]) => <button key={k} aria-pressed={choixRapide(z, plan.zones[zone]) === k} className={choixRapide(z, plan.zones[zone]) === k ? 'on' : ''} onClick={() => poserZone([zone], etatChoisi(z, k))}>{t}</button>)}</div>
+              {gradin(z) && etatDe(plan.zones[zone]) !== 'retire' && <div className="am-rangs">{RANGS_GRADIN.slice(0, z.rows.length).map((r) => <div key={r}><b>Rang {RANGS[r - 1]}</b><div className="seg">{[['chaises', 'Chaises'], ...(RANGS_TABLE.includes(r) ? [['table', 'Table']] : []), ['barres', 'Barres']].map(([k, t]) => <button key={k} aria-pressed={etatRang(plan.zones[zone], r) === k} className={etatRang(plan.zones[zone], r) === k ? 'on' : ''} onClick={() => poserZone([zone], poserRang(plan.zones[zone], r, k))}>{t}</button>)}</div></div>)}</div>}
               <p className="hint">Appliquer le même choix ailleurs :</p>
               <button className="btn wide-btn" onClick={() => poserZone(memes((s) => s.cat === z.cat), plan.zones[zone] || 'sieges')}>Tout {{ loge: 'en loges', balcon: 'en balcons', face: 'en face', cote: 'en côté' }[z.cat]}</button>
               {gradin(z) && <button className="btn wide-btn" onClick={() => poserZone(memes(gradin), plan.zones[zone] || 'sieges')}>Tous les gradins</button>}
@@ -182,6 +182,11 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
               <p className="hint">Choisissez en haut les espaces utilisés. Touchez un gradin, une loge ou un balcon pour changer ses chaises ou ses tables. Faites glisser les objets.</p>
               <button className="btn gold wide-btn" onClick={() => setSheet('objets')}>Ajouter un objet</button>
               {actifs.includes('chapiteau') && <label className="check"><input type="checkbox" checked={!!plan.pont} onChange={(e) => changer({ ...plan, pont: e.target.checked ? { largeur: 2 } : null })} />Pont vers la piste, à la place des loges 6 et 7</label>}
+              {actifs.includes('chapiteau') && <>
+                <label className="check"><input type="checkbox" checked={balconsOuverts(plan)} onChange={(e) => changer(ouvrirBalcons(plan, e.target.checked))} />Balcons ouverts au public, sauf à l’arrière</label>
+                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'dj').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'dj', BALCON_DJ, e.target.checked))} />Table DJ sur le balcon 1G, près de la régie</label>
+                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'av').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'av', BALCONS_AV, e.target.checked, 'Audiovisuel'))} />Audiovisuel sur les balcons 1D, 2D et 3D</label>
+              </>}
               {plan.pont && <label className="f">Largeur du pont (m)<input type="number" min="0.8" max="4" step="0.1" value={plan.pont.largeur} onChange={(e) => changer({ ...plan, pont: { largeur: Math.min(4, Math.max(0.8, +e.target.value || 2)) } })} /></label>}
               {actifs.includes('coursives') && reglagesCoursives}
               <button className="btn wide-btn" onClick={() => setSheet('modeles')}>Partir d’un modèle</button>

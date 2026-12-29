@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { jsPDF } from 'jspdf';
 import Dessin from '../ui/Dessin.jsx';
 import { ESPACES, OBJETS, cadre, espaceDe, espacesDe, etatDe, resumeSalle, visibles } from './amenagement.js';
-import { RANGS } from './venue.js';
+import { CATS, RANGS } from './venue.js';
 import { GENRES, calcul, ligneHT } from './commerce.js';
 import { euro, jourTexte } from './types.js';
 
@@ -79,6 +79,7 @@ export async function planPdf({ plan, cap, lieu, venue, titre, date, pax, groupe
   doc.setTextColor(20);
   if (salle.length) {
     doc.setFontSize(13); doc.setFont('helvetica', 'bold'); doc.text('La salle', 12, y); y += 8; doc.setFontSize(10);
+    if (cap.zones) { doc.setFont('helvetica', 'bold'); doc.text(net(`Places assises : ${Object.entries(cap.cats).filter(([, n]) => n).map(([c, n]) => `${CATS[c].label} ${n}`).join(', ')}${cap.objets ? `, tables ajoutées ${cap.objets}` : ''}. Total ${cap.total}.`), 12, y); y += 7; }
     for (const s of salle) { doc.setFont('helvetica', 'normal'); const t = doc.splitTextToSize(net(`${s.type} ${s.ou.join(', ')} : ${s.quoi}.`), L - 24); if (y + t.length * 5 > H - 16) { pied(); doc.addPage(); y = 18; } doc.text(t, 12, y); y += t.length * 5 + 1.5; }
   }
   if (l.length) {
