@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATS, CAT_KEYS, LINES } from '../core/venue.js';
 import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, publicTexte, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, today, toggleSeat, whereText } from '../core/seance.js';
 import { reglagesSpectacle } from '../core/programme.js';
-import { PALETTE } from '../core/stockage.js';
 import { prefs } from '../core/local.js';
 import { dansLaSemaine, suivi } from '../core/billetterie.js';
 import { ClientSansNom, VentesSansNom } from '../ui/SansNom.jsx';
-import { estimer } from '../core/finances.js';
+import { estimer, lireTarifs, montantDe, placesOffertes } from '../core/finances.js';
+import { euro } from '../core/types.js';
 import { ClientForm, PasteForm, ReservationForm } from '../ui/forms.jsx';
 import ImportPdf from './ImportPdf.jsx';
 import PlanSalle from '../ui/PlanSalle.jsx';
@@ -28,9 +28,12 @@ const STATUTS = {
 // Ce que montrent les couleurs, dans la liste comme sur le plan
 const ARRIVEE = { attendu: ['Attendus', '#ff8c42'], partiel: ['En partie', '#ffd21f'], arrive: ['Arrivés', '#4cc9f0'], installe: ['Installés', '#7ae582'] };
 const arrivee = (g) => (g.seated ? 'installe' : g.here ? (expected(g) ? 'partiel' : 'arrive') : 'attendu');
+// Un groupe, une couleur, pour se repérer et se parler ; elles évitent le vert, le jaune et le rose des autres origines
+const COULEURS_GROUPES = ['#4cc9f0', '#ff8c42', '#b48cff', '#ff5d73', '#5b7cff', '#d9a066', '#1fc2ae', '#e6e8f5'];
+const ARC = `conic-gradient(${COULEURS_GROUPES.slice(0, 5).map((c, i) => `${c} ${i * 20}% ${(i + 1) * 20}%`).join(', ')})`;
 const COULEURS = {
+  groupe: ['Groupes', (g, rang) => (familleDe(g) === 'groupe' ? COULEURS_GROUPES[rang % COULEURS_GROUPES.length] : FAMILLES[familleDe(g)].color), () => [['Groupes, une couleur chacun', ARC], ...Object.entries(FAMILLES).filter(([k]) => k !== 'groupe').map(([, x]) => [x.label, x.color])]],
   origine: ['Origine', (g) => FAMILLES[familleDe(g)].color, () => Object.values(FAMILLES).map((x) => [x.label, x.color])],
-  groupe: ['Groupe', (g) => PALETTE[(g.num - 1) % PALETTE.length], () => []],
   arrivee: ['Arrivée', (g) => ARRIVEE[arrivee(g)][1], () => Object.values(ARRIVEE)],
   paiement: ['Paiement', (g) => PAY[g.pay].color, () => Object.values(PAY).map((p) => [p.label, p.color])],
 };
@@ -56,7 +59,7 @@ export default function Accueil({ app }) {
   const [mode, setMode] = useState(null); // outil du plan : 'move' | 'seats' | 'block'
   const [ligne, setLigne] = useState(null); // catégorie en cours de déplacement
   const [etendue, setEtendue] = useState('place');
-  const [peinture, setPeinture] = useState(() => (COULEURS[prefs.get('couleurs')] ? prefs.get('couleurs') : app.poste === 'Placement' ? 'groupe' : 'origine'));
+  const [peinture, setPeinture] = useState(() => (COULEURS[prefs.get('reperes')] ? prefs.get('reperes') : 'groupe'));
   const [tri, setTri] = useState(() => (TRIS[prefs.get('tri')] ? prefs.get('tri') : 'nom'));
   const spectacle = reglagesSpectacle(app.etat);
   const [sel, setSel] = useState(app.target);
@@ -69,7 +72,15 @@ export default function Accueil({ app }) {
   const filtre = q.trim() !== '' || Object.values(f).some(Boolean);
   const list = doc.groups.filter((g) => garde(g, f)).sort(TRIS[tri][1]);
   const vifs = useMemo(() => (filtre ? new Set(list.map((g) => g.id)) : null), [doc, q, f]);
-  const colors = useMemo(() => Object.fromEntries(doc.groups.map((g) => [g.id, COULEURS[peinture][1](g)])), [doc.groups, peinture]);
+  const colors = useMemo(() => {
+    // La couleur vient du numéro du groupe : elle ne change pas quand on en ajoute ou en retire un autre
+    const pris = new Set(), N = COULEURS_GROUPES.length;
+    return Object.fromEntries(doc.groups.map((g) => {
+      let rang = (g.num - 1) % N;
+      if (familleDe(g) === 'groupe') { for (let i = 0; i < N && pris.size < N && pris.has(rang); i++) rang = (rang + 1) % N; pris.add(rang); }
+      return [g.id, COULEURS[peinture][1](g, rang)];
+    }));
+  }, [doc.groups, peinture]);
   // Une réservation masquée par le filtre n'est plus sélectionnée
   const choisie = list.find((g) => g.id === sel) || null;
   const filtrer = (x) => setF({ ...f, ...x });
@@ -100,7 +111,7 @@ export default function Accueil({ app }) {
     change(r.doc, `${plural(r.moved, 'réservation')} réorganisée${r.moved > 1 ? 's' : ''}${r.kept ? `, ${r.kept} non touchée${r.kept > 1 ? 's' : ''}` : ''}.`);
     setVue({ k: Date.now() });
   };
-  const peindre = (k) => { setPeinture(k); prefs.set('couleurs', k); };
+  const peindre = (k) => { setPeinture(k); prefs.set('reperes', k); };
   const toucher = (place) => {
     if (mode === 'block') { const r = toggleBlocked(doc, place, etendue); appliquer(r, r.error ? '' : `${plural(r.nombre, 'place')} ${r.rouvrir ? 'rouverte' : 'condamnée'}${r.nombre > 1 ? 's' : ''}.`); return; }
     if (mode === 'seats' && choisie) { appliquer(toggleSeat(doc, venue, choisie, place)); return; }
@@ -186,6 +197,7 @@ export default function Accueil({ app }) {
       </>}
     </div>
   ) : null;
+  const tarifs = lireTarifs(app.etat.fiches);
   const legende = COULEURS[peinture][2]();
 
   return (
@@ -219,7 +231,7 @@ export default function Accueil({ app }) {
             <div className="g-haut"><label className="g-cherche"><Search size={18} aria-hidden="true" /><input type="search" placeholder="Nom ou numéro" aria-label="Chercher une réservation" value={q} onChange={(e) => setQ(e.target.value)} /></label><button className="btn gold" onClick={() => setSheet('client')}>Client à la caisse</button></div>
             {doc.groups.length > 0 && <div className="puces" role="group" aria-label="Origine">
               <button aria-pressed={!f.famille} className={f.famille ? '' : 'on'} onClick={() => filtrer({ famille: '', source: '' })}>Toutes<b>{doc.groups.length}</b></button>
-              {Object.entries(FAMILLES).map(([k, x]) => compte[k] > 0 && <button key={k} aria-pressed={f.famille === k} className={f.famille === k ? 'on' : ''} onClick={() => filtrer({ famille: f.famille === k ? '' : k, source: '' })}><i style={{ background: x.color }} />{x.label}<b>{compte[k]}</b></button>)}
+              {Object.entries(FAMILLES).map(([k, x]) => compte[k] > 0 && <button key={k} aria-pressed={f.famille === k} className={f.famille === k ? 'on' : ''} onClick={() => filtrer({ famille: f.famille === k ? '' : k, source: '' })}><i style={{ background: k === 'groupe' && peinture === 'groupe' ? ARC : x.color }} />{x.label}<b>{compte[k]}</b></button>)}
             </div>}
           </div>
           {doc.groups.length > 0 && <div className="g-choix">
@@ -239,8 +251,8 @@ export default function Accueil({ app }) {
                 <div className="rv-tete">
                   <button className="rv-main" aria-expanded={on} onClick={() => choisir(g)}>
                     <span className="num">{g.num}</span>
-                    <span className="who"><b>{g.name}</b><small><em><i style={{ background: FAMILLES[familleDe(g)].color }} />{court(g.source)}</em>{describeN(g.n)}{publicTexte(g) && ` (${publicTexte(g)})`}{g.locked ? ', verrouillé' : ''}</small>
-                      {(g.pay === 'non' || g.seated || g.absent > 0 || !seats.length) && <span className="rv-etat">{g.pay === 'non' && <span className="pay non">À régler</span>}{g.seated && <span className="pay seated">Installés</span>}{g.absent > 0 && <span className="pay absent">{plural(g.absent, 'absent')}</span>}{!seats.length && !g.absent && <span className="pay absent">Sans place</span>}</span>}
+                    <span className="who"><b>{g.name}</b><small><em><i style={{ background: peinture === 'groupe' ? colors[g.id] : FAMILLES[familleDe(g)].color }} />{court(g.source)}</em>{describeN(g.n)}{publicTexte(g) && ` (${publicTexte(g)})`}{g.locked ? ', verrouillé' : ''}</small>
+                      {(g.pay === 'non' || g.seated || g.absent > 0 || !seats.length) && <span className="rv-etat">{g.pay === 'non' && <span className="pay non">À régler{g.source === 'site' && ` ${euro(montantDe(g, tarifs))}`}</span>}{g.seated && <span className="pay seated">Installés</span>}{g.absent > 0 && <span className="pay absent">{plural(g.absent, 'absent')}</span>}{!seats.length && !g.absent && <span className="pay absent">Sans place</span>}</span>}
                     </span>
                     <span className="tot">{g.here ? `${g.here}/${n}` : n}</span>
                   </button>
@@ -250,6 +262,7 @@ export default function Accueil({ app }) {
                 {on && <div className="rv-plus">
                   <p className="seats">{seats.length ? whereText(seats, venue) : 'Aucune place attribuée'}</p>
                   {(g.ref || g.pay !== 'non') && <p className="hint">{[g.ref && `N° ${g.ref}`, g.pay !== 'non' && PAY[g.pay].label].filter(Boolean).join(', ')}</p>}
+                  {g.source === 'site' && g.pay === 'non' && <p className="hint">{(g.enfants ?? null) === null ? 'Enfants non précisés : l’offre du site (une place enfant offerte pour deux adultes) n’est pas déduite. Touchez « Modifier » pour les indiquer.' : placesOffertes(g) ? `${plural(placesOffertes(g), 'place')} enfant offerte${placesOffertes(g) > 1 ? 's' : ''} par le site, déjà déduite${placesOffertes(g) > 1 ? 's' : ''}.` : 'Aucune place offerte par le site.'}</p>}
                   {g.contingent && <p className="hint">{plural(n, 'place')} encore sans nom, sur {sum(g.contingent)} vendues par {court(g.source)}. À l’arrivée d’un client, ses places sont prises dans ce bloc.</p>}
                   {g.note && <p className="note">{g.note}</p>}
                   {petit && onglet === 'liste' && seats.length > 0 && <button className="g-apercu nuit" onClick={() => surPlan(g)} aria-label="Voir sur le plan"><PlanSalle apercu venue={venue} doc={doc} colors={colors} selected={g.id} lumiere focus={{ seats, marge: 110 }} /><span>Ouvrir le plan</span></button>}

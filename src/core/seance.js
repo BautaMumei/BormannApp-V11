@@ -95,9 +95,7 @@ export const typeAuto = (source, n, nom) => (source === 'groupe' || n >= 12 || e
 const quiDe = (seats) => (id) => seats[id]?.split(':')[0];
 const takenOf = (doc) => new Set([...Object.keys(doc.seats), ...doc.blocked]);
 
-// Un bloc de ventes sans nom n'est pas un vrai groupe : il ne compte pas dans « côtés pris par les groupes »
-export const typeDe = (g) => (g.contingent ? 'contingent' : g.type);
-const typesDe = (doc) => Object.fromEntries(doc.groups.map((g) => [g.id, typeDe(g)]));
+const typesDe = (doc) => Object.fromEntries(doc.groups.map((g) => [g.id, g.type]));
 const optsDe = (doc) => ({ ...doc.opts, types: typesDe(doc) });
 
 function fill(doc, venue, g) {

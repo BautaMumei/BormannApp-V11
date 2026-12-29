@@ -77,7 +77,7 @@ export function serrer(venue, items, taken) {
 // Reprend un plan déjà fait : si un groupe de côté est en morceaux, on resserre les groupes de côté.
 // groups : ceux qu'on a le droit de déplacer.
 export function resserrerCote(venue, groups, seats, blocked, opts = {}) {
-  const par = {}, types = { ...opts.types, ...Object.fromEntries(groups.map((g) => [g.id, g.contingent ? 'contingent' : g.type])) };
+  const par = {}, types = { ...opts.types, ...Object.fromEntries(groups.map((g) => [g.id, g.type])) };
   for (const id in seats) (par[seats[id]] ||= []).push(venue.byId[id]);
   const lignes = groups.flatMap((g) => Object.keys(g.n).filter((l) => g.n[l] > 0).map((line) => ({ g, line, cle: `${g.id}:${line}`, n: par[`${g.id}:${line}`]?.length || 0 }))).filter((x) => x.n);
   const items = lignes.filter((x) => x.g.type !== 'client' && LINES[x.line].cat === 'cote' && !x.line.startsWith('GCC') && !par[x.cle].some((s) => s.sector.id.startsWith('arriere')))

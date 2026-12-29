@@ -1,6 +1,6 @@
 // Recettes et fréquentation, calculées à partir des fiches existantes. Rien n'est saisi deux fois.
 import { CATS, LINES } from './venue.js';
-import { SOURCES, linesOf, sum } from './seance.js';
+import { SOURCES, linesOf, publicDe, sum } from './seance.js';
 import { parActivite } from './commerce.js';
 import { ACTIVITES, TYPES } from './types.js';
 
@@ -8,8 +8,16 @@ export const tarifsDefaut = () => ({ prix: Object.fromEntries(Object.entries(CAT
 export const lireTarifs = (fiches) => { const d = fiches.tarifs?.data || {}, t = tarifsDefaut(); return { prix: { ...t.prix, ...d.prix }, commissions: { ...d.commissions } }; };
 const nb = (v) => (v === '' || v === null || v === undefined ? null : +v);
 
+// Offre du site officiel, et de lui seul : une place enfant offerte pour deux places adultes. En cas de catégories
+// différentes, c'est la place la moins chère qui est offerte.
+export function placesOffertes(g) {
+  const p = g.source === 'site' ? publicDe(g) : null;
+  return p ? Math.min(p.enfants, Math.floor(p.adultes / 2)) : 0;
+}
 export function montantDe(g, tarifs) {
-  return nb(g.montant) ?? linesOf(g).reduce((t, c) => t + g.n[c] * tarifs.prix[LINES[c].cat], 0);
+  if (nb(g.montant) !== null) return nb(g.montant);
+  const prix = linesOf(g).flatMap((c) => Array(g.n[c]).fill(+tarifs.prix[LINES[c].cat] || 0)).sort((a, b) => a - b);
+  return prix.slice(placesOffertes(g)).reduce((t, p) => t + p, 0);
 }
 // Une ligne par réservation, activité ou vente : brut, commission, encaissé, à percevoir
 export function mouvements(docs, liste, tarifs) {

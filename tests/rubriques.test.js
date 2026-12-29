@@ -7,7 +7,7 @@ import * as B from '../src/core/billetterie.js';
 import { parseList } from '../src/core/parse.js';
 import { cleanSeance } from '../src/core/stockage.js';
 import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/activites.js';
-import { estimer, frequentation, lireTarifs, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
+import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
 import { ABORDS, LIEU, hallHabituel, cadre, coursivesHabituelles, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide } from '../src/core/amenagement.js';
@@ -325,4 +325,28 @@ test('adultes et enfants du site officiel', () => {
   assert.equal(S.publicTexte(d.groups[0]), '2 adultes, 1 enfant');
   const s = S.stats(d, V);
   assert.deepEqual([s.adultes, s.enfants, s.nonPrecise], [5, 23, 4]);
+});
+
+test('ventes sans nom de côté : en face côté quand les groupes occupent les côtés, même après réoptimisation', () => {
+  let d = S.addReservations(S.newSeance({ date: '2026-12-29', blocked: CONDAMNEES }), V, [60, 73].map((n, i) => ({ name: `g${i}`, source: 'groupe', n: { cote: n } }))).doc;
+  d = K.poserContingent(d, V, 'ticketmaster', { face: 13, cote: 8, balcon: 10 });
+  const cotes = (x) => S.seatsOf(x, V, K.contingentDe(x, 'ticketmaster').id, 'cote');
+  const bon = (x) => cotes(x).length === 8 && cotes(x).every((s) => s.sector.id.startsWith('face_cote') && s.row > 1);
+  assert.ok(bon(d), S.whereText(cotes(d), V));
+  assert.ok(bon(S.optimize(d, V).doc));
+  // Bloc enregistré comme « groupe » par la première V11 : relu comme des clients, corrigé par Réoptimiser
+  const vieux = composerTout(appliquer(vide(), comparer(null, { ...d, groups: d.groups.map((g) => (g.contingent ? { ...g, type: 'groupe' } : g)) })))[0];
+  assert.equal(K.contingentDe(vieux, 'ticketmaster').type, 'client');
+  assert.ok(bon(S.optimize(vieux, V).doc));
+  // Sans groupes, il reste de côté
+  assert.ok(cotes(K.poserContingent(S.newSeance({}), V, 'ticketmaster', { cote: 8 })).every((s) => s.cat === 'cote'));
+});
+
+test('offre du site : un enfant offert pour deux adultes, sur le site seulement', () => {
+  const t = lireTarifs({}), m = (n, enfants, source = 'site', x = {}) => montantDe({ n, enfants, source, montant: null, ...x }, t);
+  assert.deepEqual([m({ face: 3 }, 1), m({ face: 6 }, 2), m({ face: 4 }, 3), m({ face: 5 }, 3)], [70, 140, 140, 140]);
+  assert.equal(m({ face: 3 }, undefined), 105, 'enfants non précisés : rien de déduit');
+  assert.deepEqual([m({ face: 3 }, 1, 'caisse'), m({ face: 3 }, 1, 'fnac')], [105, 105]);
+  assert.equal(m({ loge: 2, balcon: 1 }, 1), 90);
+  assert.equal(m({ face: 3 }, 1, 'site', { montant: 50 }), 50);
 });

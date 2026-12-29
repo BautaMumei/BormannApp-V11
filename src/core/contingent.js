@@ -20,10 +20,11 @@ export function poserContingent(doc, venue, source, vendu, { total, aVenir = {} 
   const g = contingentDe(doc, source), nommes = nominatives(doc, source);
   for (const c in aVenir) nommes[c] += aVenir[c];
   const n = resteSansNom(vendu, nommes), tout = sum(vendu), declare = total === undefined ? g?.declare ?? null : total;
-  const suite = { n, contingent: vendu, declare, montant: declare === null || !tout ? null : Math.round((declare * sum(n) * 100) / tout) / 100 };
+  // type client : ce sont des réservations classiques dont on ignore le nom, pas un groupe
+  const suite = { type: 'client', n, contingent: vendu, declare, montant: declare === null || !tout ? null : Math.round((declare * sum(n) * 100) / tout) / 100 };
   if (!sum(n)) return g ? removeReservation(doc, g) : doc;
   if (g) return editReservation(doc, venue, g, suite);
-  return addReservations(doc, venue, [{ name: `${court(source)}, sans nom`, type: 'groupe', source, ...suite }]).doc;
+  return addReservations(doc, venue, [{ name: `${court(source)}, sans nom`, type: 'client', source, ...suite }]).doc;
 }
 
 // Choisit k places d'un bloc sans le mettre en miettes : la plus petite suite qui suffit, sinon les plus proches entre elles

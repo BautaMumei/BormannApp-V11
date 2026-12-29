@@ -18,7 +18,7 @@ function cleanGroup(g, i) {
   const source = Object.hasOwn(SOURCES, g.source) ? g.source : g.type === 'client' ? 'caisse' : 'groupe';
   const here = Math.min(total, g.here === undefined ? (g.arrived ? total : 0) : int(g.here));
   return {
-    id: String(g.id || uid()), num: int(g.num) || i + 1, name: String(g.name || `Réservation ${i + 1}`), type: g.type === 'client' ? 'client' : 'groupe', n, source,
+    id: String(g.id || uid()), num: int(g.num) || i + 1, name: String(g.name || `Réservation ${i + 1}`), type: g.type === 'client' || g.contingent ? 'client' : 'groupe', n, source,
     pay: Object.hasOwn(PAY, g.pay) ? g.pay : SOURCES[source].pay, ref: String(g.ref || ''), note: String(g.note || ''),
     here, seated: !!g.seated && here > 0, absent: Math.min(total - here, int(g.absent)), locked: !!g.locked,
     montant: g.montant ?? null, rembourse: g.rembourse ?? null, importe: !!g.importe, ...(g.libelle ? { libelle: String(g.libelle) } : {}),

@@ -46,7 +46,9 @@ export function recevoir(base0, r) {
 // et le vrai nom à côté, dans « reseau ».
 const RESEAUX = ['theatreonline', 'ticketnet'];
 const versFiche = (g) => (!g ? g : RESEAUX.includes(g.source) ? { ...g, source: 'autre', reseau: g.source } : g.reseau ? { ...g, reseau: null } : g);
-const deFiche = (d) => (d.source === 'autre' && RESEAUX.includes(d.reseau) ? { ...d, source: d.reseau } : d);
+// Les premiers blocs sans nom de la V11 étaient notés « groupe » ; ils suivent les règles des clients
+const deFiche = (d) => reseauDe(d.contingent && d.type !== 'client' ? { ...d, type: 'client' } : d);
+const reseauDe = (d) => (d.source === 'autre' && RESEAUX.includes(d.reseau) ? { ...d, source: d.reseau } : d);
 const HORS = new Set(['id', 'groups', 'seats', 'updated', 'virtuel', 'prevision']);
 export function composer(etat, id, reservations = null) {
   const s = etat.fiches[id];
