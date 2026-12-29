@@ -6,7 +6,7 @@ import { getVenue } from './core/venue.js';
 import { ETATS, addReservations, dateLabel, nameOf, newSeance, plural, stats as compter, sum, today, uid } from './core/seance.js';
 import { Magasin, comparer, composerTout, vide } from './core/moteur.js';
 import { estProgramme, materialiser, programme, reglagesSpectacle } from './core/programme.js';
-import { changerCode, changerGestion, creerDistant, emettre, fermerGestion, inviter, lireJournal, ouvrirGestion, sortir } from './core/distant.js';
+import { changerCode, changerGestion, creerDistant, emettre, fermerGestion, lireJournal, ouvrirGestion, sortir } from './core/distant.js';
 import { ecrire, lire, prefs } from './core/local.js';
 import { decodeDoc } from './core/stockage.js';
 import { SeanceForm, Share } from './ui/forms.jsx';
@@ -21,8 +21,9 @@ import ClientPlan from './ClientPlan.jsx';
 const conf = () => (BASE.url ? BASE : prefs.get('base'));
 export default function App() {
   // Lien donné à un client : une page à part, sans rien de l'application
-  const [cle] = useState(() => location.hash.match(/^#client=([0-9a-f]{48})$/)?.[1]);
-  return cle ? <ClientPlan conf={conf()} cle={cle} /> : <Interne />;
+  // #plan= : plan envoyé au client. #client= : anciens liens modifiables, qui ne sont plus acceptés
+  const [plan] = useState(() => location.hash.match(/^#(?:plan=(.*)|client=.*)$/));
+  return plan ? <ClientPlan texte={plan[1]} /> : <Interne />;
 }
 function Interne() {
   const [session, setSession] = useState(() => prefs.get('session')); // { jeton, poste } | { local: true } | null
@@ -174,7 +175,6 @@ function Coquille({ mode, conf: c, session, depart, changerSession }) {
     changerGestion: async (a, n) => { const r = await jouer(() => changerGestion(c, jeton, a, n)); say(r.ok ? 'Code gestion changé.' : { code_faux: 'Le code actuel n’est pas le bon.', code_court: 'Il faut au moins 8 caractères.', code_identique: 'Il doit être différent du code d’équipe.', patience: 'Trop d’essais. Réessayez dans 10 minutes.' }[r.erreur] || 'La base ne répond pas.'); return !!r.ok; },
     // La facture doit être arrivée dans la base avant de recevoir son numéro
     emettre: async (id) => { await m.synchroniser(); if (m.file.length) await m.synchroniser(); if (m.file.length) return { erreur: 'reseau' }; const r = await jouer(() => emettre(c, jeton, id)); await m.synchroniser(); passe.current = []; return r; },
-    inviter: async (id, jours) => { await m.synchroniser(); if (m.file.length) await m.synchroniser(); const r = await jouer(() => inviter(c, jeton, id, jours)); if (r.erreur) say({ schema: 'La base doit être mise à jour avec le script de la V8.', introuvable: 'Cet événement n’est pas encore dans la base.' }[r.erreur] || 'La base ne répond pas.'); return r; },
     devisPour: (type, id) => { go('commerce'); setCible(`devis:${type}:${id}`); },
   };
   const STATUT = { local: 'Cet appareil', en_ligne: 'En ligne', attente: 'Connexion…', hors_ligne: m.file.length ? `Hors ligne, ${m.file.length} en attente` : 'Hors ligne', session: 'Code à ressaisir' };

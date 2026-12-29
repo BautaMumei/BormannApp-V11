@@ -1,22 +1,21 @@
-// Éditeur de plan de salle, commun à l'équipe et à la page client.
+// Éditeur de plan de salle. lecture : le même plan, à regarder et télécharger, sans rien pouvoir changer (page du client).
 import { confirmer, demander } from './dialogue.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { ESPACES, ETATS_ZONE, LIEU, MODELES, OBJETS, RANGS_TABLE, cadre, caler, capacite, coursivesHabituelles, hallHabituel, detailZone, enTables, espaceDe, espacesDe, etatDe, metre, nettoyer, numeroter, objet, planVide, rangsTable } from '../core/amenagement.js';
+import { ESPACES, ETATS_GRADIN, ETATS_ZONE, LIEU, MAX_TRAITEURS, MODELES, OBJETS, RANGS_GRADIN, RANGS_TABLE, RETIRES, cadre, caler, capacite, hallHabituel, detailZone, espaceDe, espacesDe, etatChoisi, etatDe, etatRang, metre, nettoyer, numeroter, objet, planVide, poserRang, rangsBarres, rangsTable, reglerTraiteurs, tableVestiaire, traiteurs } from '../core/amenagement.js';
 import { RANGS } from '../core/venue.js';
 import { plural } from '../core/seance.js';
 import Dessin, { gradin } from './Dessin.jsx';
 import Sheet from './Sheet.jsx';
 
-export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, client, modeles = [], onEnregistrer, onRetour, onModele, onOterModele, onLieu, onPdf, haut: bandeau, outils }) {
+export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lecture, modeles = [], onEnregistrer, onRetour, onModele, onOterModele, onLieu, onExporter }) {
   const [plan, setPlan] = useState(() => (depart ? nettoyer({ ...planVide(), ...depart }) : planVide()));
   const [sel, setSel] = useState(null);
   const [zone, setZone] = useState(null);
   const [espace, setEspace] = useState(null);
   const [sheet, setSheet] = useState(null);
-  const [sale, setSale] = useState(!depart && !client);
+  const [sale, setSale] = useState(!depart && !lecture);
   const actifs = espacesDe(plan);
   const [vue, setVue] = useState(() => cadre(actifs, lieu));
-  const [occupe, setOccupe] = useState('');
   const passe = useRef([]), svg = useRef(null), geste = useRef(null), doigts = useRef(new Map());
   const u = metre(), cap = capacite(venue, plan, lieu), o = plan.objets.find((x) => x.id === sel), tout = cadre(actifs, lieu);
   const changer = (p, garder = true) => { if (garder) passe.current = [...passe.current.slice(-40), plan]; setPlan(p); setSale(true); };
@@ -37,6 +36,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
     svg.current.setPointerCapture(e.pointerId);
     doigts.current.set(e.pointerId, [e.clientX, e.clientY]);
     if (doigts.current.size > 1) { if (geste.current?.objet && geste.current.bouge) setPlan(geste.current.avant); geste.current = { pince: true }; return; }
+    if (lecture) { geste.current = { p: point(e), cx: e.clientX, cy: e.clientY, bouge: false }; return; }
     const g = e.target.closest('[data-objet]'), z = e.target.closest('[data-zone]'), s = e.target.closest('[data-espace]'), x = g && plan.objets.find((q) => q.id === g.dataset.objet);
     geste.current = { p: point(e), cx: e.clientX, cy: e.clientY, objet: x, zone: z?.dataset.zone, espace: s?.dataset.espace, bouge: false, avant: plan };
     if (x) choisir(x.id);
@@ -71,7 +71,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
       // Un objet déposé dans un espace fermé l'ouvre : il ne disparaît pas de l'écran
       if (ou && !actifs.includes(ou)) setPlan((q) => ({ ...q, espaces: [...espacesDe(q), ou] }));
       passe.current = [...passe.current.slice(-40), g.avant]; setSale(true);
-    } else if (!g.bouge) choisir(null, g.zone || null, g.zone ? null : g.espace || null);
+    } else if (!g.bouge && !lecture) choisir(null, g.zone || null, g.zone ? null : g.espace || null);
   };
   useEffect(() => {
     const touche = (e) => {
@@ -95,30 +95,37 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
     const l = actifs.includes(k) ? actifs.filter((x) => x !== k) : Object.keys(ESPACES).filter((x) => x === k || actifs.includes(x));
     if (!l.length) return;
     // Le hall s'ouvre avec son mobilier habituel ; ensuite on enlève ou on déplace ce qu'on veut
-    const meubler = k === 'hall' && l.includes(k) && !plan.objets.some((x) => espaceDe(x, lieu) === 'hall');
-    changer({ ...plan, espaces: l, objets: meubler ? [...plan.objets, ...hallHabituel(lieu)] : plan.objets }); choisir(); setVue(cadre(l, lieu));
+    // Les coursives s'ouvrent avec la seule table d'accueil du vestiaire ; les traiteurs amènent le reste
+    const vierge = l.includes(k) && !plan.objets.some((x) => espaceDe(x, lieu) === k);
+    changer({ ...plan, espaces: l, objets: vierge && k === 'hall' ? [...plan.objets, ...hallHabituel(lieu)] : vierge && k === 'coursives' ? [...plan.objets, tableVestiaire(lieu)] : plan.objets }); choisir(); setVue(cadre(l, lieu));
   };
   const poserZone = (ids, e) => changer({ ...plan, zones: { ...plan.zones, ...Object.fromEntries(ids.map((i) => [i, e])) } });
   const z = zone && venue.sectors.find((s) => s.id === zone), dz = z && detailZone(z, plan.zones[zone], plan);
   const nombre = (k, label, pas = 0.25, min = 0.25, max = 60) => <label className="f">{label}<input type="number" step={pas} min={min} max={max} value={o[k]} onChange={(e) => majObjet({ [k]: Math.min(max, Math.max(min, +e.target.value || min)) })} /></label>;
-  const enregistrer = async () => { setOccupe('sauve'); const ok = await onEnregistrer(plan); setOccupe(''); if (ok !== false) setSale(false); };
-  const pdf = async () => { setOccupe('pdf'); try { await onPdf({ plan, cap, lieu, venue, titre, date, pax }); } finally { setOccupe(''); } };
-  const cercle = plan.objets.some((x) => espaceDe(x, lieu) === 'coursives');
+  const enregistrer = () => { onEnregistrer(plan); setSale(false); };
+  const contenu = { plan, cap, lieu, venue, titre, date, pax };
+  const nbTraiteurs = traiteurs(plan, lieu).length, vestiaire = plan.objets.filter((x) => x.t === 'tvest' && espaceDe(x, lieu) === 'coursives');
+  const reglagesCoursives = <>
+    <label className="f">Tables dans la coursive traiteurs<input type="number" inputMode="numeric" min="0" max={MAX_TRAITEURS} value={nbTraiteurs} onChange={(e) => changer(reglerTraiteurs(plan, lieu, e.target.value))} /></label>
+    <label className="check"><input type="checkbox" checked={vestiaire.length > 0} onChange={(e) => changer({ ...plan, objets: e.target.checked ? [...plan.objets, tableVestiaire(lieu)] : plan.objets.filter((x) => !vestiaire.includes(x)) })} />Table d’accueil dans la coursive vestiaires</label>
+  </>;
+  // « Tout en côté » ne remet pas les gradins arrière ni les loges 0G et 0D, sauf si l'on part justement de l'un d'eux
+  const memes = (f) => venue.sectors.filter((s) => f(s) && (!RETIRES.includes(s.id) || RETIRES.includes(zone))).map((s) => s.id);
+  const barres = venue.sectors.some((s) => rangsBarres(plan.zones[s.id]).length && etatDe(plan.zones[s.id]) !== 'retire'), nappes = venue.sectors.some((s) => ['tables', 'barres'].includes(etatDe(plan.zones[s.id])));
 
   return (
     <div className="amenagement">
       <div className="am-tete">
         {onRetour && <button className="btn" onClick={async () => { if (!sale || await confirmer('Quitter sans enregistrer le plan ?', 'Quitter', true)) onRetour(); }}>Retour</button>}
-        <div className="am-titre"><b>{titre}</b><span>{plural(cap.total, 'place')} : {cap.couverts} à table et {cap.sieges} en sièges autour de la piste, {cap.objets} aux tables ajoutées{pax ? `. ${pax} attendus` : ''}</span></div>
-        <button className="btn" onClick={retour} disabled={!passe.current.length}>Annuler</button>
-        <button className="btn" onClick={pdf} disabled={!!occupe}>{occupe === 'pdf' ? 'PDF…' : 'PDF'}</button>
-        <button className="btn gold" onClick={enregistrer} disabled={!sale || !!occupe}>{client ? (sale ? 'Envoyer au cirque' : 'Envoyé') : sale ? 'Enregistrer' : 'Enregistré'}</button>
+        <div className="am-titre"><b>{titre}</b><span>{lecture ? `${plural(cap.total, 'place')} : ${cap.couverts + cap.objets} à table, ${cap.sieges} en sièges autour de la piste` : <>{plural(cap.total, 'place')} : {cap.couverts} à table et {cap.sieges} en sièges autour de la piste, {cap.objets} aux tables ajoutées{pax ? `. ${pax} attendus` : ''}</>}</span></div>
+        {!lecture && <button className="btn" onClick={retour} disabled={!passe.current.length}>Annuler</button>}
+        <button className={`btn ${lecture ? 'gold' : ''}`} onClick={() => onExporter(contenu)}>{lecture ? 'Télécharger' : 'Envoyer au client'}</button>
+        {!lecture && <button className="btn gold" onClick={enregistrer} disabled={!sale}>{sale ? 'Enregistrer' : 'Enregistré'}</button>}
       </div>
       <div className="am-vues">
-        {bandeau}
-        <div className="puces" role="group" aria-label="Espaces utilisés">{Object.entries(ESPACES).map(([k, t]) => <button key={k} aria-pressed={actifs.includes(k)} className={actifs.includes(k) ? '' : 'off'} onClick={() => basculer(k)}>{t}</button>)}
+        <div className="puces" role="group" aria-label="Espaces utilisés">{!lecture && Object.entries(ESPACES).map(([k, t]) => <button key={k} aria-pressed={actifs.includes(k)} className={actifs.includes(k) ? '' : 'off'} onClick={() => basculer(k)}>{t}</button>)}
           {actifs.length > 1 && <select aria-label="Cadrer la vue" value="" onChange={(e) => setVue(e.target.value === 'tout' ? tout : cadre([e.target.value], lieu))}><option value="" disabled>Voir de près…</option><option value="tout">Tout</option>{actifs.map((k) => <option key={k} value={k}>{ESPACES[k]}</option>)}</select>}</div>
-        {pax > cap.total && <p className="alert am-alerte">Il manque {pax - cap.total} places pour les {pax} participants prévus.</p>}
+        {!lecture && pax > cap.total && <p className="alert am-alerte">Il manque {pax - cap.total} places pour les {pax} participants prévus.</p>}
       </div>
       <div className="am-corps">
         <div className="plan nuit">
@@ -128,7 +135,14 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
           <div className="plan-zoom"><button onClick={() => zoomer(0.7)} aria-label="Agrandir">+</button><button onClick={() => zoomer(1.45)} aria-label="Réduire">−</button></div>
         </div>
         <div className="am-panneau">
-          {o ? (
+          {lecture ? (
+            <>
+              <h3>Légende</h3>
+              <ul className="am-legende"><li><i />Chaise</li>{nappes && <li><i className="t" />Table</li>}{barres && <li><i className="b" />Barre, à la place des chaises</li>}<li><i className="r" />Zone retirée</li></ul>
+              <p className="hint">Agrandissez avec deux doigts ou la molette, et faites glisser pour vous déplacer.</p>
+              <p className="hint">Ce plan a été préparé par le cirque. Pour toute modification, contactez-nous.</p>
+            </>
+          ) : o ? (
             <>
               <h3>{OBJETS[o.t].nom}</h3>
               <div className="champs">
@@ -144,17 +158,20 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
           ) : z ? (
             <>
               <h3>{z.label}</h3><p className="hint">{plural(dz.couverts, 'personne')} à table, {plural(dz.sieges, 'siège')}</p>
-              <div className="seg">{Object.entries(ETATS_ZONE).map(([k, t]) => <button key={k} className={etatDe(plan.zones[zone]) === k ? 'on' : ''} onClick={() => poserZone([zone], k === 'tables' ? enTables(z) : k)}>{t}</button>)}</div>
-              {gradin(z) && etatDe(plan.zones[zone]) === 'tables' && <><p className="hint">Rangs où poser les tables (A est le 1er rang, C le 3e, E le 5e). Les convives s’assoient juste derrière, les autres rangs restent en sièges.</p><div className="seg">{RANGS_TABLE.map((r) => { const l = rangsTable(plan.zones[zone]), mis = l.includes(r); return <button key={r} aria-pressed={mis} className={mis ? 'on' : ''} onClick={() => poserZone([zone], mis ? l.filter((x) => x !== r) : [...l, r].sort())}>Rang {RANGS[r - 1]}</button>; })}</div></>}
+              <div className={`seg ${gradin(z) ? 'deux' : ''}`}>{Object.entries(gradin(z) ? ETATS_GRADIN : ETATS_ZONE).map(([k, t]) => <button key={k} aria-pressed={etatDe(plan.zones[zone]) === k} className={etatDe(plan.zones[zone]) === k ? 'on' : ''} onClick={() => poserZone([zone], etatChoisi(z, k))}>{t}</button>)}</div>
+              {gradin(z) && etatDe(plan.zones[zone]) !== 'retire' && <>
+                <p className="hint">Rang par rang, A étant le plus près de la piste. Les convives s’assoient sur les chaises juste derrière une table. Les barres remplacent un rang de chaises, pour éviter de trébucher sur les embases.</p>
+                <div className="am-rangs">{RANGS_GRADIN.slice(0, z.rows.length).map((r) => <div key={r}><b>Rang {RANGS[r - 1]}</b><div className="seg">{[['chaises', 'Chaises'], ...(RANGS_TABLE.includes(r) ? [['table', 'Table']] : []), ['barres', 'Barres']].map(([k, t]) => <button key={k} aria-pressed={etatRang(plan.zones[zone], r) === k} className={etatRang(plan.zones[zone], r) === k ? 'on' : ''} onClick={() => poserZone([zone], poserRang(plan.zones[zone], r, k))}>{t}</button>)}</div></div>)}</div>
+              </>}
               <p className="hint">Appliquer le même choix ailleurs :</p>
-              <button className="btn wide-btn" onClick={() => poserZone(venue.sectors.filter((s) => s.cat === z.cat).map((s) => s.id), plan.zones[zone] || 'sieges')}>Tout {{ loge: 'en loges', balcon: 'en balcons', face: 'en face', cote: 'en côté' }[z.cat]}</button>
-              {gradin(z) && <button className="btn wide-btn" onClick={() => poserZone(venue.sectors.filter(gradin).map((s) => s.id), plan.zones[zone] || 'sieges')}>Tous les gradins</button>}
+              <button className="btn wide-btn" onClick={() => poserZone(memes((s) => s.cat === z.cat), plan.zones[zone] || 'sieges')}>Tout {{ loge: 'en loges', balcon: 'en balcons', face: 'en face', cote: 'en côté' }[z.cat]}</button>
+              {gradin(z) && <button className="btn wide-btn" onClick={() => poserZone(memes(gradin), plan.zones[zone] || 'sieges')}>Tous les gradins</button>}
               {['6', '7'].includes(z.short) && z.cat === 'loge' && <button className="btn wide-btn" onClick={() => { changer({ ...plan, pont: { largeur: 2 } }); choisir(); }}>Remplacer les loges 6 et 7 par un pont</button>}
             </>
           ) : espace ? (
             <>
               <h3>{ESPACES[espace]}</h3>
-              {espace === 'coursives' && <button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets, ...coursivesHabituelles(lieu)] })}>Installer traiteurs à gauche et vestiaire à droite</button>}
+              {espace === 'coursives' && reglagesCoursives}
               {espace === 'hall' && <><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall'), ...hallHabituel(lieu)] })}>Remettre le mobilier habituel</button><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall') })}>Vider le hall</button></>}
               {onLieu && <><p className="hint">Taille et position en mètres depuis le centre de la piste. Ce réglage vaut pour tous les événements.</p>
                 <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', 'Longueur'], ['h', 'Largeur'], ['x', 'Vers la droite'], ['y', 'Vers la face']]).map(([k, t]) => <label key={k} className="f">{t} (m)<input type="number" step="0.5" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
@@ -162,24 +179,23 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, cli
             </>
           ) : (
             <>
-              <p className="hint">Choisissez en haut les espaces utilisés. Touchez un gradin, une loge ou un balcon pour changer ses sièges ou ses tables. Faites glisser les objets.</p>
+              <p className="hint">Choisissez en haut les espaces utilisés. Touchez un gradin, une loge ou un balcon pour changer ses chaises ou ses tables. Faites glisser les objets.</p>
               <button className="btn gold wide-btn" onClick={() => setSheet('objets')}>Ajouter un objet</button>
               {actifs.includes('chapiteau') && <label className="check"><input type="checkbox" checked={!!plan.pont} onChange={(e) => changer({ ...plan, pont: e.target.checked ? { largeur: 2 } : null })} />Pont vers la piste, à la place des loges 6 et 7</label>}
               {plan.pont && <label className="f">Largeur du pont (m)<input type="number" min="0.8" max="4" step="0.1" value={plan.pont.largeur} onChange={(e) => changer({ ...plan, pont: { largeur: Math.min(4, Math.max(0.8, +e.target.value || 2)) } })} /></label>}
-              {actifs.includes('coursives') && !cercle && <button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets, ...coursivesHabituelles(lieu)] })}>Traiteurs à gauche, vestiaire à droite</button>}
+              {actifs.includes('coursives') && reglagesCoursives}
               <button className="btn wide-btn" onClick={() => setSheet('modeles')}>Partir d’un modèle</button>
               <button className="btn wide-btn" onClick={() => changer(numeroter(plan))}>Numéroter les tables</button>
-              {outils}
               {onModele && <button className="btn wide-btn" onClick={async () => { const nom = await demander('Nom de cette configuration ?', titre); if (nom?.trim()) onModele(nom.trim(), plan); }}>Garder comme modèle</button>}
               <div className="champs"><label className="f">Personnes par loge<input type="number" min="0" max="12" value={plan.loge} onChange={(e) => changer({ ...plan, loge: Math.min(12, Math.max(0, Math.floor(+e.target.value) || 0)) })} /></label></div>
               <p className="hint">Piste de 13 m et chapiteau de 32 m à l’échelle. Les espaces autour suivent votre dessin ; leurs longueurs restent à mesurer. Ce plan ne remplace pas la validation de sécurité de l’événement.</p>
             </>
           )}
-          {(o || z || espace) && <button className="btn wide-btn" onClick={() => choisir()}>Terminé</button>}
+          {!lecture && (o || z || espace) && <button className="btn wide-btn" onClick={() => choisir()}>Terminé</button>}
         </div>
       </div>
       {sheet === 'objets' && <Sheet title="Ajouter un objet" onClose={() => setSheet(null)}><div className="grid4 go objets">{Object.entries(OBJETS).map(([k, d]) => <button key={k} style={{ '--c': d.couleur }} onClick={() => ajouter(k)}><b>{d.nom}</b></button>)}</div></Sheet>}
-      {sheet === 'modeles' && <Sheet title="Partir d’un modèle" onClose={() => setSheet(null)}><p>Le plan actuel est remplacé. « Annuler » permet de revenir en arrière.</p>{Object.keys(MODELES).map((k) => <button key={k} className="btn wide-btn" onClick={() => { changer(MODELES[k](venue)); setVue(cadre(['chapiteau'], lieu)); choisir(); setSheet(null); }}>{k}</button>)}{modeles.length > 0 && <h3>Vos modèles</h3>}{modeles.map((c) => <div key={c.id} className="row nowrap"><button className="btn wide-btn" onClick={() => { const p = nettoyer(c.plan); changer(p); setVue(cadre(espacesDe(p), lieu)); choisir(); setSheet(null); }}>{c.titre}</button><button className="x" aria-label={`Supprimer ${c.titre}`} onClick={() => onOterModele(c.id)}>×</button></div>)}</Sheet>}
+      {sheet === 'modeles' && <Sheet title="Partir d’un modèle" onClose={() => setSheet(null)}><p>Le plan actuel est remplacé. « Annuler » permet de revenir en arrière. Les modèles règlent seulement la salle : ajoutez ensuite ce que les prestataires apportent.</p>{Object.keys(MODELES).map((k) => <button key={k} className="btn wide-btn" onClick={() => { changer({ ...MODELES[k](venue), loge: plan.loge }); setVue(cadre(['chapiteau'], lieu)); choisir(); setSheet(null); }}>{k}</button>)}{modeles.length > 0 && <h3>Vos modèles</h3>}{modeles.map((c) => <div key={c.id} className="row nowrap"><button className="btn wide-btn" onClick={() => { const p = nettoyer(c.plan); changer(p); setVue(cadre(espacesDe(p), lieu)); choisir(); setSheet(null); }}>{c.titre}</button><button className="x" aria-label={`Supprimer ${c.titre}`} onClick={() => onOterModele(c.id)}>×</button></div>)}</Sheet>}
     </div>
   );
 }

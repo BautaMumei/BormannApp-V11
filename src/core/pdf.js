@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { jsPDF } from 'jspdf';
 import Dessin from '../ui/Dessin.jsx';
-import { ESPACES, OBJETS, cadre, espaceDe, espacesDe, visibles } from './amenagement.js';
+import { ESPACES, OBJETS, cadre, espaceDe, espacesDe, etatDe, resumeSalle, visibles } from './amenagement.js';
+import { RANGS } from './venue.js';
 import { GENRES, calcul, ligneHT } from './commerce.js';
 import { euro, jourTexte } from './types.js';
 
@@ -14,18 +15,18 @@ const nomFichier = (s) => net(s).normalize('NFD').replace(/[\u0300-\u036f]/g, ''
 const charger = (src) => new Promise((ok, non) => { const i = new Image(); i.onload = () => ok(i); i.onerror = non; i.src = src; });
 const logo = async (doc, x, y, t) => { try { const i = await charger('./logo.png'), c = document.createElement('canvas'); c.width = c.height = 300; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 300, 300); g.drawImage(i, 0, 0, 300, 300); doc.addImage(c.toDataURL('image/jpeg', 0.9), 'JPEG', x, y, t, t); } catch { /* sans logo */ } };
 // Sur téléphone, le menu de partage ; ailleurs, un téléchargement
-async function livrer(doc, nom) {
-  const f = new File([doc.output('blob')], `${nomFichier(nom)}.pdf`, { type: 'application/pdf' });
+const livrer = (doc, nom) => livrerFichier(new File([doc.output('blob')], `${nomFichier(nom)}.pdf`, { type: 'application/pdf' }));
+async function livrerFichier(f) {
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 const CLAIR = `text{font-family:Arial,Helvetica,sans-serif;text-anchor:middle;fill:#222}
 .piste{fill:#f3dfb4;stroke:#a5813c;stroke-width:1.5}.am-toile{fill:none;stroke:#a3122b;stroke-width:2}.am-zone>path:first-child{fill:#fbeef0;stroke:#b98a94;stroke-width:1}.am-zone.tables>path:first-child{fill:#f4eefb}.am-zone.retire>path:first-child{fill:none;stroke:#ccc;stroke-dasharray:4 4}
-.am-siege{fill:#c42b3d}.am-nappe{fill:none;stroke:#8d7a5c;stroke-width:8}.am-ronde{fill:#fff;stroke:#8d7a5c}.am-code{font-size:5.5px;font-weight:700;fill:#7a5a12}.regie rect{fill:#e3f1f7;stroke:#3b86a5}.regie text{font-size:6.5px;font-weight:700}
+.am-siege{fill:#c42b3d}.am-barre{fill:#5a6485}.am-nappe{fill:none;stroke:#8d7a5c;stroke-width:8}.am-ronde{fill:#fff;stroke:#8d7a5c}.am-code{font-size:5.5px;font-weight:700;fill:#7a5a12}.regie rect{fill:#e3f1f7;stroke:#3b86a5}.regie text{font-size:6.5px;font-weight:700}
 .am-espace rect{fill:#f5f5f8;stroke:#888;stroke-width:1.2}.am-espace.dehors rect{fill:#edf6e8;stroke:#7fa06d}.am-espace text{font-weight:700}.coursives text{font-size:10px}.am-mat rect{fill:#999}.am-mat text{font-size:8px}.am-cloison{stroke:#444;stroke-width:2.5}.am-rideau{stroke:#a3122b;stroke-width:2.5;stroke-dasharray:6 5}.am-abords rect{fill:#fafafa;stroke:#aaa}.am-abords path{fill:none;stroke:#777;stroke-width:3;stroke-dasharray:26 12}.am-abords text{fill:#666}.coursives circle{fill:none;stroke:#eeeaf6}.am-pont rect{fill:#d8b483;stroke:#7b5527}.am-pont path{stroke:#a87f4d}.am-pont text{font-size:9px;font-weight:700}
 .am-objet ellipse,.am-objet rect:not(.prise){stroke:#444;stroke-width:.8}.am-objet.zone{opacity:.6}.am-objet text{font-size:9px;font-weight:700;paint-order:stroke;stroke:#fff;stroke-width:2.4px}.am-objet .gr{font-size:7.5px;font-weight:400}`;
-async function image(x, vue) {
+async function dessin(x, vue) {
   const boite = document.createElement('div'), racine = createRoot(boite);
   flushSync(() => racine.render(createElement('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: `${vue.x} ${vue.y} ${vue.w} ${vue.h}` }, createElement('style', null, CLAIR), createElement(Dessin, x))));
   const svg = boite.firstChild, k = 2400 / Math.max(vue.w, vue.h), l = Math.round(vue.w * k), h = Math.round(vue.h * k);
@@ -35,35 +36,63 @@ async function image(x, vue) {
   try {
     const i = await charger(url), c = document.createElement('canvas'), g = c.getContext('2d');
     c.width = l; c.height = h; g.fillStyle = '#fff'; g.fillRect(0, 0, l, h); g.drawImage(i, 0, 0, l, h);
-    return c.toDataURL('image/jpeg', 0.88);
+    return c;
   } finally { URL.revokeObjectURL(url); }
 }
-export async function planPdf({ plan, cap, lieu, venue, titre, date, pax }) {
+// Ce que veulent dire les signes du plan, seulement ceux qui y sont
+const legende = (venue, plan) => {
+  const e = new Set(venue.sectors.map((s) => etatDe(plan.zones[s.id])));
+  return ['Points rouges : chaises', (e.has('tables') || e.has('barres')) && 'traits bruns : tables', e.has('barres') && 'petits carrés gris : barres à la place des chaises', e.has('retire') && 'pointillés : zones retirées'].filter(Boolean).join(' ; ');
+};
+const places = (cap) => `${cap.total} places : ${cap.couverts} à table et ${cap.sieges} sièges autour de la piste${cap.objets ? `, ${cap.objets} aux autres tables` : ''}`;
+// Le plan en une image, avec son titre et sa légende
+export async function planImage({ plan, cap, lieu, venue, titre, date, pax, groupes = true }) {
+  const vue = cadre(espacesDe(plan), lieu), d = await dessin({ venue, plan, lieu, noms: groupes }, vue), haut = 170, bas = 80;
+  const c = document.createElement('canvas'), g = c.getContext('2d'), L = Math.max(d.width, 1600);
+  c.width = L; c.height = d.height + haut + bas;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(d, (L - d.width) / 2, haut);
+  try { g.drawImage(await charger('./logo.png'), 30, 20, 130, 130); } catch { /* sans logo */ }
+  g.fillStyle = '#14122e'; g.font = 'bold 48px Arial, sans-serif'; g.fillText(titre, 190, 75, L - 230);
+  g.font = '30px Arial, sans-serif'; g.fillStyle = '#444'; g.fillText([date && jourTexte(date, true), places(cap), pax && `${pax} participants prévus`].filter(Boolean).join('. '), 190, 125, L - 230);
+  g.font = '26px Arial, sans-serif'; g.fillText(`${legende(venue, plan)}.`, 40, c.height - 32, L - 80);
+  const b = await new Promise((ok) => { c.toBlob(ok, 'image/png'); });
+  await livrerFichier(new File([b], `${nomFichier(`plan-${titre}`)}.png`, { type: 'image/png' }));
+}
+export async function planPdf({ plan, cap, lieu, venue, titre, date, pax, groupes = true }) {
   const vue = cadre(espacesDe(plan), lieu), paysage = vue.w > vue.h * 1.05;
   const doc = new jsPDF({ orientation: paysage ? 'l' : 'p', format: 'a4' }), L = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   await logo(doc, 10, 8, 18);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(doc.splitTextToSize(net(titre), L - 45)[0], 32, 15);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  doc.text(net([date && jourTexte(date, true), `${cap.total} places : ${cap.couverts} à table et ${cap.sieges} sièges autour de la piste, ${cap.objets} aux autres tables`, pax && `${pax} participants prévus`].filter(Boolean).join('. ')), 32, 21, { maxWidth: L - 42 });
+  doc.text(net([date && jourTexte(date, true), places(cap), pax && `${pax} participants prévus`].filter(Boolean).join('. ')), 32, 21, { maxWidth: L - 42 });
   const w0 = L - 20, h0 = H - 48, k = Math.min(w0 / vue.w, h0 / vue.h);
-  doc.addImage(await image({ venue, plan, lieu }, vue), 'JPEG', (L - vue.w * k) / 2, 30, vue.w * k, vue.h * k);
+  doc.addImage((await dessin({ venue, plan, lieu, noms: groupes }, vue)).toDataURL('image/jpeg', 0.88), 'JPEG', (L - vue.w * k) / 2, 30, vue.w * k, vue.h * k);
   doc.setFontSize(8); doc.setTextColor(90);
+  doc.text(net(`${legende(venue, plan)}.`), 10, H - 12);
   const pied = () => doc.text(net('Cirque Bormann. Document de préparation, sans valeur de validation de sécurité.'), 10, H - 8);
   const m = 5 * (93 / 6.5) * k; doc.setDrawColor(60); doc.line(L - 12 - m, H - 10, L - 12, H - 10); doc.text('5 m', L - 12, H - 6, { align: 'right' });
   pied();
-  const l = visibles(plan, lieu), tables = l.filter((o) => o.nom || o.groupe || OBJETS[o.t].table);
-  if (tables.length || l.length) {
-    doc.addPage(); let y = 18;
-    const ligne = (a, gras) => { if (y > H - 16) { pied(); doc.addPage(); y = 18; } doc.setFont('helvetica', gras ? 'bold' : 'normal'); a.forEach((t, i) => doc.text(doc.splitTextToSize(net(t), (L - 24) / 4 - 3)[0] || '', 12 + (i * (L - 24)) / 4, y)); y += 6; };
-    doc.setTextColor(20); doc.setFontSize(13); doc.setFont('helvetica', 'bold'); doc.text('Ce qui est installé', 12, y); y += 9; doc.setFontSize(10);
-    ligne(['Objet', 'Espace', 'Pour', 'Personnes'], true);
+  const l = visibles(plan, lieu), tables = l.filter((o) => o.nom || (groupes && o.groupe) || OBJETS[o.t].table), salle = espacesDe(plan).includes('chapiteau') ? resumeSalle(venue, plan, RANGS) : [];
+  let y = 18;
+  if (salle.length || l.length) doc.addPage();
+  const ligne = (a, gras) => { if (y > H - 16) { pied(); doc.addPage(); y = 18; } doc.setFont('helvetica', gras ? 'bold' : 'normal'); a.forEach((t, i) => doc.text(doc.splitTextToSize(net(t), (L - 24) / 4 - 3)[0] || '', 12 + (i * (L - 24)) / 4, y)); y += 6; };
+  doc.setTextColor(20);
+  if (salle.length) {
+    doc.setFontSize(13); doc.setFont('helvetica', 'bold'); doc.text('La salle', 12, y); y += 8; doc.setFontSize(10);
+    for (const s of salle) { doc.setFont('helvetica', 'normal'); const t = doc.splitTextToSize(net(`${s.type} ${s.ou.join(', ')} : ${s.quoi}.`), L - 24); if (y + t.length * 5 > H - 16) { pied(); doc.addPage(); y = 18; } doc.text(t, 12, y); y += t.length * 5 + 1.5; }
+  }
+  if (l.length) {
+    if (salle.length) { y += 6; if (y > H - 40) { pied(); doc.addPage(); y = 18; } }
+    doc.setFontSize(13); doc.setFont('helvetica', 'bold'); doc.text('Ce qui est installé', 12, y); y += 9; doc.setFontSize(10);
+    ligne(['Objet', 'Espace', groupes ? 'Pour' : '', 'Personnes'], true);
     const autres = {};
     for (const o of l) { const ou = ESPACES[espaceDe(o, lieu)] || 'Ailleurs'; if (tables.includes(o)) continue; const c = `${OBJETS[o.t].nom}|${ou}`; autres[c] = (autres[c] || 0) + 1; }
-    for (const o of tables.sort((a, b) => (a.nom || 'zz').localeCompare(b.nom || 'zz', 'fr', { numeric: true }))) ligne([o.nom || OBJETS[o.t].nom, ESPACES[espaceDe(o, lieu)] || 'Ailleurs', o.groupe, o.places ? String(o.places) : '']);
+    for (const o of tables.sort((a, b) => (a.nom || 'zz').localeCompare(b.nom || 'zz', 'fr', { numeric: true }))) ligne([o.nom || OBJETS[o.t].nom, ESPACES[espaceDe(o, lieu)] || 'Ailleurs', groupes ? o.groupe : '', o.places ? String(o.places) : '']);
     for (const [c, n] of Object.entries(autres)) { const [a, b] = c.split('|'); ligne([n > 1 ? `${a} (${n})` : a, b, '', '']); }
-    if (plan.pont) ligne(['Pont vers la piste', 'Chapiteau', '', '']);
-    doc.setFontSize(8); doc.setTextColor(90); pied();
   }
+  if (plan.pont && salle.length) { doc.setFontSize(10); doc.setFont('helvetica', 'normal'); doc.text(net(`Pont vers la piste, large de ${plan.pont.largeur} m, à la place des loges 6 et 7.`), 12, y + 4); }
+  doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(90);
+  if (salle.length || l.length) pied();
   await livrer(doc, `plan-${titre}`);
 }
 

@@ -19,7 +19,7 @@ Code oublié : exécuter `delete from bormann.equipe; delete from bormann.sessio
 - Un second code, « gestion », ouvre les clients, devis, factures, règlements et dépenses. Sans lui, la base refuse de les lire ou de les écrire.
 - Il n'y a pas encore de compte par personne.
 - Une facture émise ne peut plus être modifiée ni supprimée ; les numéros se suivent et chaque empreinte dépend de la précédente. Ce n'est ni un logiciel de caisse certifié, ni une plateforme agréée de facturation électronique.
-- Un lien client n'ouvre qu'un plan de salle, et sa proposition est rangée à côté du plan du cirque.
+- Le plan envoyé à un client est contenu dans le lien, en lecture seule : la page ne contacte pas la base.
 - Passer de la V7 à la V8 : exécuter à nouveau `supabase/schema.sql`. Les données restent.
 
 ## Organisation du code

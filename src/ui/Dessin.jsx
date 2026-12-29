@@ -1,5 +1,5 @@
-// Dessin du plan d'aménagement, à l'échelle réelle. Sert à l'éditeur, à la page client et au PDF.
-import { ABORDS, BORD, COURSIVES, MATS, OBJETS, LOGES_PONT, echelle, espacesDe, etatDe, metre, rangsTable, visibles } from '../core/amenagement.js';
+// Dessin du plan d'aménagement, à l'échelle réelle. Sert à l'éditeur, à la page du client et aux exports.
+import { ABORDS, BORD, COURSIVES, MATS, OBJETS, LOGES_PONT, echelle, espacesDe, etatDe, metre, rangsBarres, rangsTable, visibles } from '../core/amenagement.js';
 
 const rad = (a) => (a * Math.PI) / 180;
 const pt = (r, a) => `${(Math.cos(rad(a)) * r).toFixed(2)} ${(Math.sin(rad(a)) * r).toFixed(2)}`;
@@ -9,6 +9,8 @@ export const gradin = (s) => s.cat === 'face' || s.cat === 'cote';
 export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = true }) {
   const u = metre(), actifs = espacesDe(plan), chap = actifs.includes('chapiteau');
   const siege = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <circle key={q.id} cx={Math.cos(a) * r} cy={Math.sin(a) * r} r="2.6" className="am-siege" />; };
+  // Une barre verticale vue de dessus, à intervalle régulier
+  const barre = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <rect key={q.id} x={Math.cos(a) * r - 1.5} y={Math.sin(a) * r - 1.5} width="3" height="3" className="am-barre" />; };
   const bout = BORD + 3 + lieu.coursives.largeur * u, lettre = (e) => Math.max(10, Math.min(30, Math.min(e.w, e.h) * 1.4));
   const rayon = (a, r0, r1, c) => <path key={`${c}${a}`} className={c} d={`M${pt(r0, a)}L${pt(r1, a)}`} />;
   const rc = BORD + 3 + (lieu.coursives.largeur * u) / 2;
@@ -25,7 +27,7 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
           {k === 'hall' && MATS.map(([x, y]) => <g key={x} className="am-mat"><rect x={(e.x + x * e.w) * u - 7} y={(e.y + y * e.h) * u - 7} width="14" height="14" rx="1" /><text x={(e.x + x * e.w) * u} y={(e.y + y * e.h) * u + 17}>Mât</text></g>)}
         </g>); })}
       {actifs.includes('coursives') && <g data-espace="coursives" className={`am-espace coursives ${espace === 'coursives' ? 'sel' : ''}`}><circle r={rc} strokeWidth={lieu.coursives.largeur * u} />
-        <text transform={`translate(${-rc} 0) rotate(-90)`} dy=".35em">Coursive gauche (traiteurs)</text><text transform={`translate(${rc} 0) rotate(90)`} dy=".35em">Coursive droite (vestiaires)</text><text y={-rc} dy=".35em">Loges artistes</text>
+        <text transform={`translate(${-bout + 12} 0) rotate(-90)`} dy=".35em">Coursive gauche (traiteurs)</text><text transform={`translate(${bout - 12} 0) rotate(90)`} dy=".35em">Coursive droite (vestiaires)</text><text y={-rc} dy=".35em">Loges artistes</text>
         {COURSIVES.cloisons.map((a) => rayon(a, BORD + 3, bout, 'am-cloison'))}{COURSIVES.rideaux.map((a) => rayon(a, BORD + 3, bout, 'am-rideau'))}
         {COURSIVES.acces.map(([a, t]) => <g key={t}>{rayon(a - 4, bout, bout + 22, 'am-cloison')}{rayon(a + 4, bout, bout + 22, 'am-cloison')}<text x={Math.cos(rad(a)) * (bout + 34)} y={Math.sin(rad(a)) * (bout + 30)} dy=".35em" style={{ textAnchor: Math.abs(Math.cos(rad(a))) < 0.2 ? 'middle' : Math.cos(rad(a)) < 0 ? 'end' : 'start' }}>{t}</text></g>)}</g>}
       {chap && <>
@@ -33,13 +35,13 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
         <circle r="93" className="piste" />
         <g className="regie"><rect x="-10" y="206" width="20" height="21" rx="2" /><text y="217" dy=".35em">Régie</text></g>
         {venue.sectors.filter((s) => !(plan.pont && LOGES_PONT.includes(s.id))).map((s) => {
-          const e = etatDe(plan.zones[s.id]), m = rad((s.a0 + s.a1) / 2), rm = echelle((s.r0 + s.r1) / 2), t = s.cat === 'balcon' ? [1] : rangsTable(plan.zones[s.id]);
+          const e = etatDe(plan.zones[s.id]), m = rad((s.a0 + s.a1) / 2), rm = echelle((s.r0 + s.r1) / 2), t = s.cat === 'balcon' ? [1] : rangsTable(plan.zones[s.id]), b = rangsBarres(plan.zones[s.id]);
           const cx = Math.cos(m) * rm, cy = Math.sin(m) * rm;
           return (
-            <g key={s.id} data-zone={s.id} className={`am-zone ${e} ${zone === s.id ? 'sel' : ''}`}>
+            <g key={s.id} data-zone={s.id} className={`am-zone ${e === 'barres' ? 'tables' : e} ${zone === s.id ? 'sel' : ''}`}>
               <path d={secteur(s)} />
               {e === 'sieges' && s.seats.map(siege)}
-              {e === 'tables' && s.cat !== 'loge' && s.rows.map((_, i) => { const r = echelle(s.radii[i]); return t.includes(i + 1) ? <path key={i} className="am-nappe" d={`M${pt(r, s.a0 + 1.5)}A${r} ${r} 0 0 1 ${pt(r, s.a1 - 1.5)}`} /> : s.seats.filter((q) => q.row === i + 1).map(siege); })}
+              {(e === 'tables' || e === 'barres') && s.cat !== 'loge' && s.rows.map((_, i) => { const r = echelle(s.radii[i]); return t.includes(i + 1) ? <path key={i} className="am-nappe" d={`M${pt(r, s.a0 + 1.5)}A${r} ${r} 0 0 1 ${pt(r, s.a1 - 1.5)}`} /> : b.includes(i + 1) ? s.seats.filter((q) => q.row === i + 1).map((q, k) => (k % 2 ? null : barre(q))) : s.seats.filter((q) => q.row === i + 1).map(siege); })}
               {e === 'tables' && s.cat === 'loge' && <><circle cx={cx} cy={cy} r="8" className="am-ronde" />{Array.from({ length: plan.loge }, (_, i) => <circle key={i} cx={cx + Math.cos((i * 2 * Math.PI) / plan.loge) * 11.5} cy={cy + Math.sin((i * 2 * Math.PI) / plan.loge) * 11.5} r="2.2" className="am-siege" />)}</>}
             </g>
           );

@@ -27,9 +27,6 @@ export const ouvrirGestion = (conf, jeton, code) => appel(conf, 'ouvrir_gestion'
 export const fermerGestion = (conf, jeton) => appel(conf, 'fermer_gestion', { jeton });
 export const changerGestion = (conf, jeton, ancien, nouveau) => appel(conf, 'changer_gestion', { jeton, ancien, nouveau });
 export const emettre = (conf, jeton, facture) => appel(conf, 'emettre', { jeton, facture });
-export const inviter = (conf, jeton, evenement, jours) => appel(conf, 'inviter', { jeton, evenement, jours });
-export const clientLire = (conf, cle) => appel(conf, 'client_lire', { cle });
-export const clientEcrire = (conf, cle, plan, note) => appel(conf, 'client_ecrire', { cle, plan, note });
 export const lireJournal = (conf, jeton) => appel(conf, 'journal', { jeton, combien: 200 });
 
 export function creerDistant(conf, jeton, surSignal) {

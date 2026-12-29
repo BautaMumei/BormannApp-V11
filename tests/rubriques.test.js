@@ -10,7 +10,7 @@ import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/act
 import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
-import { ABORDS, LIEU, hallHabituel, cadre, coursivesHabituelles, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide } from '../src/core/amenagement.js';
+import { ABORDS, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
 import { CONDAMNEES, dates, materialiser, prevu, programme, reglagesSpectacle } from '../src/core/programme.js';
 import * as C from '../src/core/commerce.js';
 import * as P from '../src/core/personnel.js';
@@ -66,7 +66,7 @@ test('calendrier : conflits de personnes et de matériel, grille', () => {
 });
 
 test('aménagement : capacités et numérotation', () => {
-  assert.equal(capacite(V, planVide()).total, 906);
+  assert.equal(capacite(V, planVide()).total, 906 - 2 * 31 - 2 * 5, 'gradins arrière et loges 0 retirés');
   const d = capacite(V, MODELES['Dîner-spectacle'](V));
   assert.ok(d.total > 200 && d.total < 450, String(d.total));
   const g = V.parCode.FDA1.sector, z = (l) => detailZone(g, l, planVide());
@@ -130,9 +130,6 @@ test('une grosse réservation de revendeur se place comme un groupe', () => {
 test('événement : pont, espaces choisis, plan reçu d’un client nettoyé', () => {
   const p = planVide(), base = capacite(V, p).total;
   assert.equal(capacite(V, { ...p, pont: { largeur: 2 } }).total, base - 20, 'loges 6 et 7 retirées');
-  const o = coursivesHabituelles(LIEU);
-  assert.ok(o.every((x) => espaceDe(x, LIEU) === 'coursives'));
-  assert.ok(o.filter((x) => x.t === 'traiteur').every((x) => x.x < 0) && o.filter((x) => x.t !== 'traiteur').every((x) => x.x > 0), 'traiteurs à gauche, vestiaire à droite');
   const q = { ...p, objets: [objet('ronde', LIEU.hall.x, LIEU.hall.y)] };
   assert.equal(capacite(V, q).objets, 0, 'le hall n’est pas utilisé');
   assert.equal(capacite(V, { ...q, espaces: ['chapiteau', 'hall'] }).objets, 8);
@@ -349,4 +346,47 @@ test('offre du site : un enfant offert pour deux adultes, sur le site seulement'
   assert.deepEqual([m({ face: 3 }, 1, 'caisse'), m({ face: 3 }, 1, 'fnac')], [105, 105]);
   assert.equal(m({ loge: 2, balcon: 1 }, 1), 90);
   assert.equal(m({ face: 3 }, 1, 'site', { montant: 50 }), 50);
+});
+
+test('plan : les modèles ne règlent que la salle, arrière et loges 0 retirés partout', () => {
+  for (const [nom, f] of Object.entries(MODELES)) { const p = f(V); assert.deepEqual(p.objets, [], nom); for (const z of RETIRES) assert.equal(p.zones[z], 'retire', nom); assert.deepEqual(nettoyer(p).zones, p.zones, nom); }
+});
+
+test('plan : tables gardées, chaises remplacées par des barres, rang par rang', () => {
+  const g = V.parCode.FDA1.sector, z = (l) => detailZone(g, l, planVide());
+  assert.deepEqual(z({ t: [1, 3, 5], b: [2, 4, 6] }), { couverts: 0, sieges: 0 });
+  assert.deepEqual(z({ t: [1], b: [3, 4, 5, 6] }), { couverts: 12, sieges: 0 }, 'une seule rangée de convives');
+  assert.deepEqual(z({ t: [], b: [1] }), { couverts: 0, sieges: 56 });
+  let e = 'sieges';
+  for (const [r, q] of [[1, 'table'], [4, 'barres'], [2, 'barres'], [4, 'chaises']]) e = poserRang(e, r, q);
+  assert.deepEqual(e, { t: [1], b: [2] });
+  assert.equal(etatDe(e), 'barres');
+  assert.deepEqual(poserRang(e, 2, 'chaises'), [1]);
+  assert.equal(poserRang([1], 1, 'chaises'), 'sieges');
+  assert.deepEqual(nettoyer({ zones: { a: { t: [1], b: [2] }, b: { t: [2], b: [] }, c: { t: [1] }, d: { t: [1], b: [9] } } }).zones, { a: { t: [1], b: [2] } });
+  assert.ok(resumeSalle(V, MODELES['Dîner-spectacle, gradins sans chaises'](V), 'ABCDEF').some((x) => x.type === 'Gradins' && x.quoi === 'tables aux rangs A, C, E, barres à la place des chaises aux rangs B, D, F'));
+});
+
+test('coursives : nombre de tables traiteurs, celles déplacées restent, une table au vestiaire', () => {
+  let p = reglerTraiteurs({ ...planVide(), espaces: ['chapiteau', 'coursives'] }, LIEU, 9);
+  const t = traiteurs(p, LIEU);
+  assert.equal(t.length, 9);
+  assert.ok(t.every((o) => t.every((q) => o === q || Math.hypot(o.x - q.x, o.y - q.y) > 2.2)), 'aucune ne se chevauche');
+  p = reglerTraiteurs(p, LIEU, 2); p.objets[0].y += 1; const ici = { ...p.objets[0] };
+  p = reglerTraiteurs(p, LIEU, 5);
+  assert.deepEqual([traiteurs(p, LIEU).length, p.objets[0]], [5, ici]);
+  assert.equal(reglerTraiteurs(p, LIEU, 0).objets.length, 0);
+  const v = tableVestiaire(LIEU);
+  assert.ok(v.x > 0 && espaceDe(v, LIEU) === 'coursives');
+});
+
+test('lien client : plan entier dans le lien, sans noms de groupes, résiste aux liens abîmés', () => {
+  const plan = { ...MODELES['Dîner-spectacle, gradins sans chaises'](V), espaces: ['chapiteau', 'hall'], objets: [...hallHabituel(LIEU), objet('ronde', 1, 2, { nom: 'Table 1', groupe: 'Famille Secrète' })] };
+  const x = { plan, lieu: LIEU, titre: 'Gala fictif', date: '2027-01-08', pax: 120 }, texte = plierPlan(x), d = deplierPlan(texte);
+  assert.deepEqual([d.titre, d.date, d.pax, d.plan.zones, d.plan.objets.length], ['Gala fictif', '2027-01-08', 120, plan.zones, plan.objets.length]);
+  assert.deepEqual(capacite(V, d.plan, d.lieu), capacite(V, plan, LIEU));
+  assert.ok(d.plan.objets.every((o) => !o.groupe));
+  assert.equal(deplierPlan(plierPlan({ ...x, groupes: true })).plan.objets.at(-1).groupe, 'Famille Secrète');
+  assert.ok(texte.length < 4000, String(texte.length));
+  for (const t of ['', 'abc', texte.slice(0, 200)]) assert.equal(deplierPlan(t), null);
 });

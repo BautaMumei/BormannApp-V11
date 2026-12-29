@@ -1,5 +1,7 @@
 // Aménagement libre du chapiteau pour un événement. Dimensions en mètres, piste au centre.
 // Mesures données par le cirque : piste de 13 m, chapiteau de 32 m de diamètre.
+import LZ from 'lz-string';
+
 export const PISTE_UNITES = 93; // rayon de la piste sur le plan
 export const metre = () => PISTE_UNITES / 6.5;
 export const BORD = 16 * metre();
@@ -25,7 +27,7 @@ export const OBJETS = {
   bar: { nom: 'Bar', w: 3, h: 1, places: 0, couleur: '#8fd694' },
   passage: { nom: 'Zone de circulation', w: 1.6, h: 6, places: 0, couleur: '#3c5', zone: true },
   secours: { nom: 'Sortie de secours', w: 1.6, h: 0.5, places: 0, couleur: '#2fbf71' },
-  traiteur: { nom: 'Table traiteur', w: 2, h: 0.8, places: 0, couleur: '#8fd694' },
+  traiteur: { nom: 'Table traiteur', w: 2, h: 0.8, places: 0, couleur: '#8fd694', muet: true },
   vestiaire: { nom: 'Vestiaire', w: 3, h: 0.6, places: 0, couleur: '#f29ac0' },
   tvest: { nom: 'Table du vestiaire', w: 1.6, h: 0.7, places: 0, couleur: '#f29ac0' },
   tente: { nom: 'Tente ou barnum', w: 5, h: 5, places: 0, couleur: '#cfe3ff', zone: true },
@@ -92,11 +94,24 @@ export function cadre(cles, lieu) {
   const x = (b[0] - 1.2) * u, y = (b[1] - 1.2) * u, w = (b[2] - b[0] + 2.4) * u, h = (b[3] - b[1] + 2.4) * u;
   return { x, y, w, h };
 }
-// Installation habituelle : traiteurs dans les coursives à gauche, vestiaire à droite
-export function coursivesHabituelles(lieu) {
-  const r = 16 + lieu.coursives.largeur / 2, mettre = (t, deg) => { const a = (deg * Math.PI) / 180; return objet(t, +(Math.cos(a) * r).toFixed(2), +(Math.sin(a) * r).toFixed(2), { r: (((Math.round(deg / 15) * 15 + 90) % 180) + 180) % 180 }); };
-  return [mettre('traiteur', 150), mettre('traiteur', 165), mettre('traiteur', 180), mettre('vestiaire', 15), mettre('tvest', 30)];
+// Coursive traiteurs, à gauche, entre l'accès traiteurs et le passage de l'annexe. Le nombre de tables se règle ;
+// celles que l'on a déplacées à la main restent où elles sont.
+const DEGRES_TRAITEUR = [180, 188, 172, 196, 164, 204, 156, 212, 148];
+export const MAX_TRAITEURS = DEGRES_TRAITEUR.length;
+const surCoursive = (lieu, t, deg, extra) => { const r = 16 + lieu.coursives.largeur / 2, a = (deg * Math.PI) / 180; return objet(t, +(Math.cos(a) * r).toFixed(2), +(Math.sin(a) * r).toFixed(2), extra); };
+export const traiteurs = (plan, lieu) => plan.objets.filter((o) => o.t === 'traiteur' && o.x < 0 && espaceDe(o, lieu) === 'coursives');
+export function reglerTraiteurs(plan, lieu, n) {
+  const vise = Math.min(MAX_TRAITEURS, Math.max(0, Math.floor(+n) || 0)), la = traiteurs(plan, lieu);
+  if (la.length >= vise) { const oter = new Set(la.slice(vise).map((o) => o.id)); return { ...plan, objets: plan.objets.filter((o) => !oter.has(o.id)) }; }
+  const objets = [...plan.objets];
+  for (let i = la.length; i < vise; i++) {
+    const places = DEGRES_TRAITEUR.map((d) => surCoursive(lieu, 'traiteur', d, { r: (d + 90) % 180 }));
+    objets.push(places.find((p) => objets.every((o) => Math.hypot(o.x - p.x, o.y - p.y) > 2.2)) || places[i]);
+  }
+  return { ...plan, objets };
 }
+// Coursive vestiaires, à droite : une seule table, en travers du passage, pour accueillir
+export const tableVestiaire = (lieu) => surCoursive(lieu, 'tvest', 30, { r: 30, nom: 'Accueil vestiaire' });
 // Mobilier habituel du hall, relevé sur le plan du cirque. Tout suit la taille réglée pour le hall.
 export function hallHabituel(lieu) {
   const kx = lieu.hall.w / 983, ky = lieu.hall.h / 496, X = (x) => +(lieu.hall.x + (x - 1019.5) * kx).toFixed(2), Y = (y) => +(lieu.hall.y + (y - 1153) * ky).toFixed(2);
@@ -114,29 +129,62 @@ export const LOGES_PONT = ['loge-6', 'loge-7'];
 // Ce plan peut venir d'un client : on ne garde que ce qu'on connaît, avec des valeurs plausibles
 export function nettoyer(p) {
   const x = p && typeof p === 'object' ? p : {}, txt = (s) => String(s ?? '').slice(0, 60);
-  const zones = Object.fromEntries(Object.entries(x.zones || {}).slice(0, 80).filter(([k, v]) => /^[a-z0-9_-]{1,30}$/i.test(k) && (v === 'sieges' || v === 'tables' || v === 'retire' || (Array.isArray(v) && v.every((r) => RANGS_TABLE.includes(r))))));
+  const zones = Object.fromEntries(Object.entries(x.zones || {}).slice(0, 80).filter(([k, v]) => /^[a-z0-9_-]{1,30}$/i.test(k) && (v === 'sieges' || v === 'tables' || v === 'retire' || (Array.isArray(v) && v.every((r) => RANGS_TABLE.includes(r))) || (v && typeof v === 'object' && listeRangs(v.t, RANGS_TABLE) && listeRangs(v.b, RANGS_GRADIN)))));
   const objets = (Array.isArray(x.objets) ? x.objets : []).slice(0, 600).filter((o) => o && Object.hasOwn(OBJETS, o.t)).map((o, i) => ({ id: /^[a-z0-9]{1,24}$/i.test(o.id) ? o.id : `c${i}`, t: o.t, x: borne(o.x, -150, 150, 0), y: borne(o.y, -150, 150, 0), w: borne(o.w, 0.1, 60, 1), h: borne(o.h, 0.1, 60, 1), r: borne(o.r, 0, 360, 0), places: Math.round(borne(o.places, 0, 40, 0)), nom: txt(o.nom), groupe: txt(o.groupe) }));
   return { loge: Math.round(borne(x.loge, 0, 12, 6)), zones, objets, espaces: Array.isArray(x.espaces) ? x.espaces.filter((k) => Object.hasOwn(ESPACES, k)) : ['chapiteau'], pont: x.pont ? { largeur: borne(x.pont.largeur, 0.8, 4, 2) } : null };
 }
-export const planVide = () => ({ espaces: ['chapiteau'], pont: null, loge: 6, zones: {}, objets: [] });
-// Ce que devient une zone de gradins, loges ou balcons
+const listeRangs = (l, permis) => Array.isArray(l) && l.length <= 6 && l.every((r) => permis.includes(r));
+// Condamnés pendant tout le spectacle ARBRE, et sans doute les suivants : retirés tant qu'on ne les remet pas
+export const RETIRES = ['arriere_gauche', 'arriere_droit', 'loge-0g', 'loge-0d'];
+export const planVide = () => ({ espaces: ['chapiteau'], pont: null, loge: 6, zones: Object.fromEntries(RETIRES.map((id) => [id, 'retire'])), objets: [] });
+// Ce que devient une loge ou un balcon
 export const ETATS_ZONE = { sieges: 'Sièges', tables: 'Tables', retire: 'Retiré' };
+// Un gradin a un état de plus : les tables restent, les chaises laissent place à des barres verticales
+// plantées dans les trous des baquets, pour que le public ne trébuche pas sur les embases.
+export const ETATS_GRADIN = { sieges: 'Chaises', tables: 'Tables et chaises', barres: 'Tables sans chaises', retire: 'Retiré' };
+export const RANGS_GRADIN = [1, 2, 3, 4, 5, 6];
 
 // Rangs où l'on peut poser une table nappée. Les convives s'assoient au rang de derrière, face à la piste.
 export const RANGS_TABLE = [1, 3, 5];
-export const enTables = (s) => (s.cat === 'face' || s.cat === 'cote' ? RANGS_TABLE : 'tables');
-// Rangs en tables d'une section de gradins ; tableau vide si elle reste en sièges
-export const rangsTable = (etat) => (Array.isArray(etat) ? etat : etat === 'tables' ? RANGS_TABLE : []);
-export const etatDe = (etat) => (Array.isArray(etat) ? (etat.length ? 'tables' : 'sieges') : etat || 'sieges');
+const SANS_CHAISES = { t: RANGS_TABLE, b: [2, 4, 6] };
+export const estGradin = (s) => s.cat === 'face' || s.cat === 'cote';
+export const enTables = (s) => (estGradin(s) ? RANGS_TABLE : 'tables');
+// État d'un gradin : 'sieges', 'retire', [rangs en tables] ou { t: rangs en tables, b: rangs en barres }
+export const rangsTable = (etat) => (Array.isArray(etat) ? etat : etat === 'tables' ? RANGS_TABLE : etat?.t || []);
+export const rangsBarres = (etat) => (etat && typeof etat === 'object' && !Array.isArray(etat) ? etat.b.filter((r) => !etat.t.includes(r)) : []);
+export const etatDe = (etat) => (etat && typeof etat === 'object' ? (rangsBarres(etat).length ? 'barres' : rangsTable(etat).length ? 'tables' : 'sieges') : etat || 'sieges');
+export const etatChoisi = (s, k) => (k === 'tables' ? enTables(s) : k === 'barres' ? SANS_CHAISES : k);
+// Change un seul rang : 'chaises', 'table' ou 'barres'
+export function poserRang(etat, r, quoi) {
+  const t = rangsTable(etat).filter((x) => x !== r), b = rangsBarres(etat).filter((x) => x !== r);
+  if (quoi === 'table') t.push(r); if (quoi === 'barres') b.push(r);
+  const tri = (l) => l.sort((x, y) => x - y);
+  return b.length ? { t: tri(t), b: tri(b) } : t.length ? tri(t) : 'sieges';
+}
+export const etatRang = (etat, r) => (rangsTable(etat).includes(r) ? 'table' : rangsBarres(etat).includes(r) ? 'barres' : 'chaises');
 
 export function detailZone(s, etat, plan) {
-  if (etat === 'retire') return { couverts: 0, sieges: 0 };
-  if (etatDe(etat) !== 'tables') return { couverts: 0, sieges: s.seats.length };
+  const e = etatDe(etat);
+  if (e === 'retire') return { couverts: 0, sieges: 0 };
+  if (e === 'sieges') return { couverts: 0, sieges: s.seats.length };
   if (s.cat === 'loge') return { couverts: plan.loge, sieges: 0 };
-  const t = s.cat === 'balcon' ? [1] : rangsTable(etat);
+  const t = s.cat === 'balcon' ? [1] : rangsTable(etat), b = s.cat === 'balcon' ? [] : rangsBarres(etat);
   let couverts = 0, sieges = 0;
-  s.rows.forEach((k, i) => { if (t.includes(i)) couverts += k; else if (!t.includes(i + 1)) sieges += k; });
+  s.rows.forEach((k, i) => { const r = i + 1; if (t.includes(r) || b.includes(r)) return; if (t.includes(r - 1)) couverts += k; else sieges += k; });
   return { couverts, sieges };
+}
+// Une phrase par façon d'installer, pour le document remis au client
+export function resumeSalle(venue, plan, lettres) {
+  const m = new Map(), l = (r) => r.map((x) => lettres[x - 1]).join(', ');
+  for (const s of venue.sectors) {
+    if (plan.pont && LOGES_PONT.includes(s.id)) continue;
+    const z = plan.zones[s.id], e = etatDe(z), type = { loge: 'Loges', balcon: 'Balcons' }[s.cat] || 'Gradins', t = rangsTable(z), b = rangsBarres(z);
+    const quoi = e === 'retire' ? (s.cat === 'loge' ? 'retirées' : 'retirés') : e === 'sieges' ? 'chaises' : s.cat === 'loge' ? `une table de ${plan.loge} par loge` : s.cat === 'balcon' ? 'tables' : [t.length && `tables aux rangs ${l(t)}`, b.length && `barres à la place des chaises aux rangs ${l(b)}`, t.length + b.length < 6 && 'chaises aux autres rangs'].filter(Boolean).join(', ');
+    const k = `${type}|${quoi}`;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(s.code || s.short || s.label);
+  }
+  return [...m].map(([k, ou]) => { const [type, quoi] = k.split('|'); return { type, quoi, ou: ou.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })) }; });
 }
 export const capaciteZone = (s, etat, plan) => { const d = detailZone(s, etat, plan); return d.couverts + d.sieges; };
 export const capacite = (venue, plan, lieu = LIEU) => {
@@ -156,12 +204,29 @@ export function numeroter(plan) {
   const nums = Object.fromEntries(ordre.map((id) => [id, `Table ${++i}`]));
   return { ...plan, objets: plan.objets.map((o) => (nums[o.id] ? { ...o, nom: nums[o.id] } : o)) };
 }
-const tout = (venue, f) => Object.fromEntries(venue.sectors.map((s) => [s.id, f(s)]).filter(([, v]) => v && v !== 'sieges'));
+// Les modèles ne règlent que la salle. Scène, écran, bar, buffet… sont amenés par les prestataires : on les ajoute si besoin.
+const tout = (venue, f) => ({ ...planVide(), zones: { ...Object.fromEntries(venue.sectors.map((s) => [s.id, f(s)]).filter(([, v]) => v && v !== 'sieges')), ...planVide().zones } });
 export const MODELES = {
   'Spectacle classique': () => planVide(),
-  'Dîner-spectacle': (v) => ({ ...planVide(), zones: tout(v, (s) => (s.cat === 'balcon' ? 'retire' : enTables(s))), objets: [objet('ecran', 0, -7.4)] }),
-  Cocktail: (v) => ({ ...planVide(), zones: tout(v, (s) => (s.cat === 'balcon' ? 'retire' : 'sieges')), objets: [...[0, 1, 2, 3, 4, 5].map((i) => objet('mange', +(3.6 * Math.cos((i * Math.PI) / 3)).toFixed(2), +(3.6 * Math.sin((i * Math.PI) / 3)).toFixed(2))), objet('bar', 0, -5.4), objet('buffet', 0, 5.4)] }),
-  Conférence: (v) => ({ ...planVide(), zones: tout(v, (s) => (s.id.startsWith('arriere') || s.cat === 'balcon' ? 'retire' : 'sieges')), objets: [objet('scene', 0, -3.5), objet('ecran', 0, -5.4), objet('enceinte', -4, -4), objet('enceinte', 4, -4)] }),
-  'Soirée dansante': (v) => ({ ...planVide(), zones: tout(v, (s) => (s.cat === 'loge' ? 'tables' : s.cat === 'balcon' ? 'retire' : 'sieges')), objets: [objet('danse', 0, 0.6), objet('dj', 0, -4.6), objet('enceinte', -2.2, -4.6), objet('enceinte', 2.2, -4.6)] }),
+  'Dîner-spectacle': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : enTables(s))),
+  'Dîner-spectacle, gradins sans chaises': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : estGradin(s) ? SANS_CHAISES : enTables(s))),
+  'Cocktail ou conférence': (v) => tout(v, (s) => (s.cat === 'balcon' ? 'retire' : 'sieges')),
+  'Soirée, loges en tables': (v) => tout(v, (s) => (s.cat === 'loge' ? 'tables' : s.cat === 'balcon' ? 'retire' : 'sieges')),
 };
 export const caler = (v) => Math.round(v * 4) / 4; // grille de 25 cm
+
+/* ---------- plan envoyé au client : tout est dans le lien, en lecture seule ---------- */
+// Ni numéro d'événement, ni accès à la base. Les noms de groupes ne partent que si on le demande.
+const TYPES_OBJET = Object.keys(OBJETS), arr = (v) => Math.round(v * 100) / 100;
+export function plierPlan({ plan, lieu, titre, date, pax, groupes = false }) {
+  const l = Object.fromEntries(espacesDe(plan).filter((k) => LIEU[k]).map((k) => [k, k === 'coursives' ? { largeur: lieu[k].largeur } : { x: lieu[k].x, y: lieu[k].y, w: lieu[k].w, h: lieu[k].h }]));
+  const o = visibles(plan, lieu).map((x) => [x.t, arr(x.x), arr(x.y), arr(x.w), arr(x.h), x.r, x.places, x.nom, groupes ? x.groupe : '']);
+  return LZ.compressToEncodedURIComponent(JSON.stringify([1, titre || '', date || '', +pax || 0, plan.loge, plan.pont?.largeur || 0, espacesDe(plan), plan.zones, l, o]));
+}
+export function deplierPlan(texte) {
+  try {
+    const [v, titre, date, pax, loge, pont, espaces, zones, l, o] = JSON.parse(LZ.decompressFromEncodedURIComponent(texte));
+    if (v !== 1) return null;
+    return { titre: String(titre).slice(0, 120), date: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', pax: +pax || 0, lieu: lireLieu(l), plan: nettoyer({ loge, pont: pont ? { largeur: pont } : null, espaces, zones, objets: o.filter((x) => TYPES_OBJET.includes(x[0])).map(([t, x, y, w, h, r, places, nom, groupe], i) => ({ id: `o${i}`, t, x, y, w, h, r, places, nom, groupe })) }) };
+  } catch { return null; }
+}
