@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react';
+import { CATS, CAT_KEYS } from '../core/venue.js';
+import { SOURCES, dateLabel, plural } from '../core/seance.js';
+import { extraire, importer, interpreter, masquer, rapprocher } from '../core/importpdf.js';
+import { classer, indicePrix, normaliser } from '../core/nomenclature.js';
+
+const ETAT = { nouveau: 'Nouvelle', modifie: 'Modifiée', identique: 'Déjà là', annule: 'Annulée', annule_inconnu: 'Annulée' };
+const GENRE = {
+  publique: 'C’est une page de vente ouverte au public, pas une liste de réservations. Rien à importer.',
+  etat: 'C’est un état des ventes : il donne des quantités par catégorie, sans aucun nom. Il ne peut pas encore être placé. Rien n’est importé.',
+  justificatif: 'C’est un justificatif qui couvre plusieurs séances. Il ne concerne pas une séance précise. Rien n’est importé.',
+};
+const QUOI = { commandes: 'commandes', places: 'places', montant: '€' };
+const lisible = (f) => /^image\/(jpeg|png|webp)$|pdf$/i.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
+
+export default function ImportPdf({ app, onClose }) {
+  const [lus, setLus] = useState([]); // un élément par fichier
+  const [occupe, setOccupe] = useState('');
+  const [survol, setSurvol] = useState(false);
+  const { doc, venue } = app, table = app.etat.fiches.categories?.data || {};
+  const lire = async (files) => {
+    for (const [i, f] of files.entries()) {
+      const nom = f.name || 'Capture collée', rang = files.length > 1 ? `${i + 1} sur ${files.length}, ` : '';
+      setOccupe(`Lecture ${rang}${nom}…`);
+      let r;
+      if (!lisible(f)) r = { refus: true };
+      else {
+        try {
+          const { lignes, image } = await extraire(f, (k) => setOccupe(`Lecture de l’image ${rang}${Math.round(k * 100)} %`));
+          const x = interpreter(lignes, { retenues: table, fichier: nom });
+          r = { ...x, image, lignes, devine: !!x.source, source: x.source || 'autre', vide: !lignes.length, rows: x.rows.map((y) => ({ ...y, garder: true })) };
+        } catch (e) { console.error(e); r = { erreur: true }; }
+      }
+      setLus((l) => [...l, { rows: [], controles: [], source: 'autre', nom, ...r }]);
+    }
+    setOccupe('');
+  };
+  useEffect(() => {
+    const coller = (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); lire(f); } };
+    addEventListener('paste', coller);
+    return () => removeEventListener('paste', coller);
+  });
+  const maj = (i, patch) => setLus(lus.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const majLigne = (i, k, patch) => maj(i, { rows: lus[i].rows.map((r, j) => (j === k ? { ...r, ...patch } : r)) });
+  // La catégorie suit l'origine choisie et les correspondances retenues, sauf correction à la main
+  const lignesDe = (l) => l.rows.map((r) => ({ ...r, cat: r.choisi !== undefined ? r.choisi : r.libelle ? classer(r.libelle, l.source, table).cat : r.cat }));
+  const choisirCat = (i, r, cat) => maj(i, { rows: lus[i].rows.map((x) => (x === lus[i].rows[r] || (lus[i].rows[r].libelle && x.libelle === lus[i].rows[r].libelle && !classer(x.libelle, lus[i].source, table).cat) ? { ...x, choisi: cat } : x)) });
+  const plans = lus.map((l) => rapprocher(doc, lignesDe(l), l.source));
+  const autreDate = (l) => l.date && (l.date !== doc.date || (l.heure && doc.time && l.heure !== doc.time));
+  const retenu = (l, x) => x.r.garder && (x.etat === 'nouveau' || (x.etat === 'modifie' && l.modifs));
+  const bloque = lus.some((l) => l.rows.length && autreDate(l) && !l.quandMeme);
+  const pret = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && x.r.cat && x.r.n > 0).length, 0);
+  const incomplet = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && (!x.r.cat || !x.r.n)).length, 0);
+  const valider = () => {
+    let d = doc, a = 0, m = 0;
+    lus.forEach((l) => { const r = importer(d, venue, rapprocher(d, lignesDe(l), l.source).lignes.filter((x) => retenu(l, x)), l.source); d = r.doc; a += r.ajoutees; m += r.modifiees; });
+    app.change(d, `${plural(a, 'réservation')} ajoutée${a > 1 ? 's' : ''}${m ? `, ${m} modifiée${m > 1 ? 's' : ''}` : ''}.`);
+    onClose();
+  };
+  const retenir = (l, libelle, cat) => { const k = normaliser(libelle), num = k.match(/\bcat [1-9]\b/)?.[0] || k; app.poser('reglages', 'categories', { [l.source]: { ...table[l.source], [num]: cat } }, `« ${libelle} » sera toujours lu ${CATS[cat].label} pour ${SOURCES[l.source].label}.`); };
+  return (
+    <div>
+      <label className={`depot ${survol ? 'on' : ''}`} onDragOver={(e) => { e.preventDefault(); setSurvol(true); }} onDragLeave={() => setSurvol(false)} onDrop={(e) => { e.preventDefault(); setSurvol(false); if (!occupe) lire([...e.dataTransfer.files]); }}>
+        <b aria-live="polite">{occupe || 'Glissez les PDF ou les images ici'}</b><span>Touchez pour choisir des fichiers, ou collez une capture d’écran avec Ctrl V. Tout est lu sur cet appareil, rien n’est envoyé.</span>
+        <input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" multiple disabled={!!occupe} onChange={(e) => { lire([...e.target.files]); e.target.value = ''; }} />
+      </label>
+      {lus.map((l, i) => {
+        const { lignes, disparues } = plans[i], modifs = lignes.filter((x) => x.etat === 'modifie' && x.r.garder);
+        const libelles = [...new Map(lignes.filter((x) => x.r.choisi && x.r.libelle && classer(x.r.libelle, l.source, table).cat !== x.r.choisi).map((x) => [normaliser(x.r.libelle), x.r])).values()];
+        const semblables = lignes.filter((x) => x.semblable && x.r.garder);
+        return (
+          <section key={i} className="block">
+            <div className="h-row"><h3>{l.nom}</h3><button className="x" aria-label="Retirer ce fichier" onClick={() => setLus(lus.filter((_, j) => j !== i))}>×</button></div>
+            {l.refus && <p className="alert">Ce type de fichier n’est pas lu. Il faut un PDF ou une image JPEG, PNG ou WebP.</p>}
+            {l.erreur && <p className="alert">Ce fichier n’a pas pu être ouvert.</p>}
+            {l.vide && <p className="alert">Aucun texte trouvé. L’image est peut-être trop petite ou trop floue.</p>}
+            {GENRE[l.genre] && !l.vide && <p className="alert">{GENRE[l.genre]}</p>}
+            {l.genre === 'liste' && !l.vide && <>
+              <label className="f">Origine{!l.devine && ' (non reconnue, à choisir)'}<select value={l.source} onChange={(e) => maj(i, { source: e.target.value })}>{Object.entries(SOURCES).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}</select></label>
+              {l.rows.length > 0 && <>
+                {autreDate(l) && <div className="alert"><p>Ce document concerne {dateLabel({ date: l.date, time: l.heure || '' })}. La séance ouverte est {dateLabel(doc)}.</p><label className="coche"><input type="checkbox" checked={!!l.quandMeme} onChange={(e) => maj(i, { quandMeme: e.target.checked })} />Importer quand même dans la séance ouverte</label></div>}
+                {!l.date && <p className="hint">Aucune date de séance trouvée dans ce document : vérifiez qu’il concerne bien {dateLabel(doc)}.</p>}
+                {l.image && <p className="hint">Lu sur une image : comparez les nombres et les noms avec l’original.</p>}
+                {l.controles.length > 0 && <ul className="controles">{l.controles.map((c) => <li key={c.quoi} className={c.ok ? 'ok' : 'ko'}>{c.ok ? '✓' : '✗'} {CATS[c.quoi]?.label || ''} {c.lu.toLocaleString('fr-FR')} {QUOI[c.quoi] || ''}{!c.ok && `, le document annonce ${c.annonce.toLocaleString('fr-FR')}`}</li>)}</ul>}
+                {l.controles.some((c) => !c.ok) && <p className="alert">Les totaux ne correspondent pas au document. Vérifiez les lignes avant de valider.</p>}
+                <div className="defile"><table className="lu"><thead><tr><th></th><th>Nom</th><th>Pers.</th><th>Catégorie</th><th>Numéro</th><th>État</th></tr></thead>
+                  <tbody>{lignes.map(({ r, etat, avant }, k) => {
+                    const inconnu = etat !== 'identique' && !r.cat, indice = inconnu && r.montant && r.n ? indicePrix(r.montant / r.n, l.source) : null;
+                    return (
+                      <tr key={k} className={!r.garder ? 'off' : retenu(l, { r, etat }) && (!r.cat || !r.n) ? 'pb' : r.doute ? 'doute' : ''}>
+                        <td><input type="checkbox" aria-label={`Garder ${r.nom}`} checked={r.garder} onChange={(e) => majLigne(i, k, { garder: e.target.checked })} /></td>
+                        <td><input aria-label="Nom" value={r.nom} onChange={(e) => majLigne(i, k, { nom: e.target.value })} /></td>
+                        <td><input aria-label="Personnes" type="number" min="0" value={r.n || ''} onChange={(e) => majLigne(i, k, { n: Math.floor(+e.target.value) || 0 })} /></td>
+                        <td><select aria-label="Catégorie" value={r.cat || ''} onChange={(e) => choisirCat(i, k, e.target.value || null)}><option value="">À choisir</option>{CAT_KEYS.map((c) => <option key={c} value={c}>{CATS[c].label}</option>)}</select>{inconnu && r.libelle && <small>« {r.libelle} »{indice && `, le prix fait penser à ${CATS[indice].label}`}</small>}</td>
+                        <td>{r.ref}</td><td>{ETAT[etat]}{etat === 'modifie' && <small> avant : {avant}</small>}{r.doute && <small> à relire</small>}</td>
+                      </tr>
+                    );
+                  })}</tbody></table></div>
+                {libelles.map((r) => <p key={r.libelle} className="retenir"><button className="btn sm" onClick={() => retenir(l, r.libelle, r.choisi)}>Toujours lire « {r.libelle} » comme {CATS[r.choisi].label}</button></p>)}
+                {modifs.length > 0 && <label className="coche"><input type="checkbox" checked={!!l.modifs} onChange={(e) => maj(i, { modifs: e.target.checked })} />Appliquer {plural(modifs.length, 'modification')} à des réservations déjà placées ({modifs.map((x) => x.g.name).join(', ')}). Leurs places peuvent changer.</label>}
+                {semblables.length > 0 && <p className="hint">Même nom déjà dans la séance : {semblables.map((x) => `${x.r.nom} (${SOURCES[x.semblable.source].label})`).join(', ')}. Ce sera une réservation séparée ; décochez la ligne si c’est la même.</p>}
+                {l.sansNom > 0 && <p className="alert">{plural(l.sansNom, 'ligne')} avec des places mais sans nom : non importée{l.sansNom > 1 ? 's' : ''}, voir plus bas.</p>}
+              </>}
+              {!l.rows.length && <p className="alert">Aucune réservation reconnue dans ce document.</p>}
+              {lignes.some((x) => x.etat === 'annule') && <p className="alert">Annulées par le revendeur, à supprimer vous-même si vous le confirmez : {lignes.filter((x) => x.etat === 'annule').map((x) => x.g.name).join(', ')}.</p>}
+              {disparues.length > 0 && l.rows.length > 0 && <p className="alert">Dans la séance mais absentes de cette liste : {disparues.map((g) => g.name).join(', ')}. Rien n’est supprimé.</p>}
+            </>}
+            {l.ignorees?.length > 0 && <details className="more"><summary>{plural(l.ignorees.length, 'ligne')} non utilisée{l.ignorees.length > 1 ? 's' : ''}</summary>{l.ignorees.slice(0, 60).map((t, k) => <small key={k} className="brut">{t}</small>)}</details>}
+            {l.lignes?.length > 0 && <details className="more"><summary>Ce document est mal lu ?</summary><p className="hint">Ce fichier texte décrit sa mise en page avec les noms, numéros et montants remplacés par des x et des 9. Il suffit pour corriger la lecture.</p><button className="btn sm" onClick={() => app.telecharger('structure du document.txt', masquer(l.lignes), 'text/plain')}>Télécharger la structure sans les noms</button></details>}
+          </section>
+        );
+      })}
+      {incomplet > 0 && <p className="alert">{plural(incomplet, 'ligne')} sans catégorie ou sans nombre : complétez ou décochez.</p>}
+      {lus.some((l) => l.rows.length) && <button className="btn gold big" disabled={!pret || incomplet > 0 || bloque || !!occupe} onClick={valider}>{pret ? `Ajouter et placer ${plural(pret, 'réservation')}` : 'Rien de nouveau à ajouter'}</button>}
+    </div>
+  );
+}
