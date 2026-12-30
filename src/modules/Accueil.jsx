@@ -6,7 +6,7 @@ import { CATS, CAT_KEYS, LINES } from '../core/venue.js';
 import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, ligneVers, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, publicTexte, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, today, toggleSeat, whereText } from '../core/seance.js';
 import { reglagesSpectacle } from '../core/programme.js';
 import { prefs } from '../core/local.js';
-import { dansLaSemaine, suivi } from '../core/billetterie.js';
+import { dansLaSemaine, suivi, traitee } from '../core/billetterie.js';
 import { ClientSansNom, VentesSansNom } from '../ui/SansNom.jsx';
 import { estimer, lireTarifs, montantDe, placesOffertes } from '../core/finances.js';
 import { euro } from '../core/types.js';
@@ -160,7 +160,7 @@ export default function Accueil({ app }) {
     if (!await confirmer(`Libérer les places de ${plural(people(lateFree), 'personne')} du site officiel, non arrivées et non réglées ?`, 'Libérer')) return;
     change(lateFree.reduce((d, g) => release(d, venue, g).doc, doc), `Places libérées pour ${plural(lateFree.length, 'réservation')}.`);
   };
-  const aVerifier = doc.etat === 'preparation' && dansLaSemaine(doc.date, today()) ? suivi(doc, app.etat.fiches).filter((x) => x.etat === 'averifier').length : 0;
+  const aVerifier = doc.etat === 'preparation' && dansLaSemaine(doc.date, today()) ? suivi(doc, app.etat.fiches).filter((x) => x.etat !== 'indispo' && !traitee(x)).length : 0;
   const estimation = estimer(doc, app.docs);
   const active = (id) => doc.groups.find((g) => g.id === id);
   const arriver = (g) => change(setHere(doc, g, g.here + expected(g)), `${g.name} : arrivé${sum(g.n) > 1 ? 's' : ''}.`);
@@ -232,7 +232,7 @@ export default function Accueil({ app }) {
           </div>
           {(s.non > 0 || s.missing > 0 || aVerifier > 0) && <div className="g-alertes">
             {s.non > 0 && <button aria-pressed={f.statut === 'regler'} onClick={() => filtrer({ statut: f.statut === 'regler' ? '' : 'regler' })}>{plural(s.non, 'place')} à régler</button>}
-            {aVerifier > 0 && <button className="neutre" onClick={() => app.go('billetteries')}>{plural(aVerifier, 'billetterie')} à vérifier</button>}
+            {aVerifier > 0 && <button className="neutre" onClick={() => app.go('billetteries')}>{plural(aVerifier, 'billetterie')} à traiter</button>}
             {s.missing > 0 && <button aria-pressed={f.statut === 'sans'} onClick={() => filtrer({ statut: f.statut === 'sans' ? '' : 'sans' })}>{plural(s.missing, 'personne')} sans place</button>}
             {s.missing > 0 && <button onClick={() => change(placeMissing(doc, venue), 'Places attribuées.')}>Les placer</button>}
           </div>}
@@ -317,7 +317,7 @@ export default function Accueil({ app }) {
       {sheet === 'add' && <Sheet title="Ajouter une réservation" onClose={() => setSheet(null)}><ReservationForm source={f.source || { site: 'site', revendeur: 'autre' }[f.famille] || 'groupe'} stats={s} label="Ajouter" onSubmit={(g, place) => ajouter([g], place)} /></Sheet>}
       {sheet === 'import' && <Sheet large title="Importer des réservations" onClose={() => setSheet(null)}>
         <div className="seg">{[['pdf', 'PDF ou image'], ['liste', 'Coller une liste'], ['sansnom', 'Ventes sans nom']].map(([k, t]) => <button key={k} className={importer === k ? 'on' : ''} aria-pressed={importer === k} onClick={() => setImporter(k)}>{t}</button>)}</div>
-        {importer === 'pdf' ? <ImportPdf app={app} onClose={() => { setSheet(null); setSel(null); setVue({ k: Date.now() }); }} /> : importer === 'liste' ? <PasteForm onSubmit={ajouter} /> : <VentesSansNom app={app} onClose={() => setSheet(null)} />}
+        {importer === 'pdf' ? <ImportPdf app={app} avecLiens onClose={() => { setSheet(null); setSel(null); setVue({ k: Date.now() }); }} /> : importer === 'liste' ? <PasteForm onSubmit={ajouter} /> : <VentesSansNom app={app} onClose={() => setSheet(null)} />}
       </Sheet>}
       {sheet?.quantites && <Sheet title="Ventes sans nom" onClose={() => setSheet(null)}><VentesSansNom app={app} source={sheet.quantites} onClose={() => setSheet(null)} /></Sheet>}
       {sheet?.sansnom && active(sheet.sansnom) && <ClientSansNom app={app} g={active(sheet.sansnom)} onClose={() => setSheet(null)} onFait={(r) => { setSheet(null); setQ(''); setF(SANS_FILTRE); if (petit) surPlan(r.group, r.doc); else { setSel(r.group.id); setVue({ k: Date.now() }); } }} />}

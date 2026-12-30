@@ -27,7 +27,7 @@ export function VentesSansNom({ app, source: s0 = '', onClose }) {
   const choisir = (k) => { setSource(k); const g = k && contingentDe(app.doc, k); if (g) { setN(g.contingent); setTotal(g.declare ?? ''); } };
   const v = entiers(n), avant = source && contingentDe(app.doc, source);
   return (
-    <form onSubmit={(e) => { e.preventDefault(); const d = poserContingent(app.doc, app.venue, source, v, { total: total === '' ? null : +total }); app.change(d, `${court(source)} : ${plural(sum(v), 'vente')} notée${sum(v) > 1 ? 's' : ''}.`, [noter(app.etat.fiches, app.doc.id, source, sum(v) ? 'verifie' : 'aucune', { par: app.poste, lu: { nom: 'Saisie à la main', places: sum(v) } })]); onClose(); }}>
+    <form onSubmit={(e) => { e.preventDefault(); const d = poserContingent(app.doc, app.venue, source, v, { total: total === '' ? null : +total }); app.change(d, `${court(source)} : ${plural(sum(v), 'vente')} notée${sum(v) > 1 ? 's' : ''}.`, [noter(app.etat.fiches, app.doc.id, source, sum(v) ? 'reussi' : 'aucune', { par: app.poste, lu: { nom: 'Saisie à la main', places: sum(v) } })]); onClose(); }}>
       <p className="hint">Pour un revendeur qui donne des quantités sans donner les noms. Les places sont réservées ensemble, sans inventer de clients.</p>
       <Revendeur value={source} onChange={choisir} />
       <p className="hint">Total vendu par ce revendeur pour cette séance, noms compris :</p>

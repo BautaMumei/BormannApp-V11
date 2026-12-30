@@ -1,3 +1,4 @@
+import { ReglageRaccourcis } from '../ui/Raccourcis.jsx';
 import { confirmer } from '../ui/dialogue.jsx';
 import { THEMES, choisirTheme, themeChoisi } from '../core/theme.js';
 import { useEffect, useRef, useState } from 'react';
@@ -63,6 +64,7 @@ export default function Reglages({ app }) {
           <button className="btn">Enregistrer</button>
         </form>
       </section>
+      <ReglageRaccourcis app={app} />
       <Categories app={app} />
       <section className="block"><h2>Sauvegarde</h2>
         <p>L’offre gratuite de Supabase ne garde pas de sauvegarde. Téléchargez une copie après chaque journée, et gardez-la en lieu sûr : elle contient des noms.{app.partage && !app.gestion && ' Ouvrez l’accès gestion avant, sinon les devis et factures n’y seront pas.'}</p>

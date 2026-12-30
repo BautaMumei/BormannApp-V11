@@ -20,7 +20,7 @@ export const GROUPES = [
     { id: 'tableau', label: 'Tableau de bord', court: 'Bord', Page: TableauBord },
     { id: 'seances', label: 'Séances', Page: Seances },
     { id: 'accueil', label: 'Accueil et plan', court: 'Accueil', Page: Accueil, seance: true },
-    { id: 'billetteries', label: 'Billetteries', Page: Billetteries },
+    { id: 'billetteries', label: 'Billetteries', Page: Billetteries, seance: true },
   ]],
   ['Activités', [
     { id: 'calendrier', label: 'Calendrier', Page: Calendrier },

@@ -4,6 +4,7 @@ import { getVenue } from '../src/core/venue.js';
 import * as S from '../src/core/seance.js';
 import * as K from '../src/core/contingent.js';
 import * as B from '../src/core/billetterie.js';
+import * as R from '../src/core/raccourcis.js';
 import { parseList } from '../src/core/parse.js';
 import { cleanSeance } from '../src/core/stockage.js';
 import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/activites.js';
@@ -309,10 +310,70 @@ test('ventes sans nom : un bloc par revendeur, noms retirés du bloc, client dé
 test('suivi des billetteries : sept jours, états et historique', () => {
   let d = K.poserContingent(S.newSeance({ id: 's', date: '2026-12-31' }), V, 'ticketmaster', { face: 3 });
   assert.deepEqual(B.semaine([d, { ...d, date: '2027-01-05' }, { ...d, date: '2026-12-29' }, { ...d, date: '2027-01-04' }], '2026-12-29').map((x) => x.date), ['2026-12-29', '2026-12-31', '2027-01-04']);
-  let e = appliquer(vide(), [B.noter({}, 's', 'ticketmaster', 'verifie', { par: 'Caisse', lu: { nom: 'etat.jpg', places: 3 } })]);
-  e = appliquer(e, [B.noter(e.fiches, 's', 'fnac', 'indispo'), B.noter(e.fiches, 's', 'ticketnet', 'aucune')]);
-  const s = Object.fromEntries(B.suivi(d, e.fiches).map((x) => [x.source, x]));
-  assert.deepEqual([s.ticketmaster.etat, s.ticketmaster.sansNom, s.ticketmaster.imports.length, s.fnac.etat, s.ticketnet.etat, s.site.etat], ['verifie', 3, 1, 'indispo', 'aucune', 'averifier']);
+  let e = appliquer(vide(), [B.noter({}, 's', 'ticketmaster', 'reussi', { par: 'Caisse', lu: { nom: 'etat.jpg', places: 3 } })]);
+  e = appliquer(e, [B.noter(e.fiches, 's', 'ticketac', 'indispo'), B.noter(e.fiches, 's', 'ticketnet', 'aucune')]);
+  e = appliquer(e, [B.noter(e.fiches, 's', 'billetreduc', 'erreur', { motifs: ['Illisible.'] })]);
+  const lire = (doc, f = e.fiches) => Object.fromEntries(B.suivi(doc, f).map((x) => [x.source, x])), s = lire(d);
+  assert.deepEqual([s.ticketmaster.etat, s.ticketmaster.sansNom, s.ticketmaster.imports.length, s.ticketac.etat, s.ticketnet.etat, s.billetreduc.etat, s.theatreonline.etat], ['reussi', 3, 1, 'indispo', 'aucune', 'erreur', 'attente']);
+  assert.deepEqual([s.fnac.etat, s.fnac.configure, s.site.etat, s.site.configure], ['indispo', false, 'indispo', false], 'pas encore d’accès');
+  assert.deepEqual(B.compteSuivi(B.suivi(d, e.fiches)), { faites: 2, attendues: 4, verifier: 1 });
+  // Une absence de document ou de places n'est jamais une absence de ventes
+  assert.equal(lire({ ...d, groups: [] }).ticketmaster.etat, 'averifier');
+  assert.equal(lire(d, appliquer(e, [B.noter(e.fiches, 's', 'ticketmaster', 'aucune')]).fiches).ticketmaster.etat, 'averifier');
+  // Anciennes notes : « vérifiée » sans aucune place ne vaut pas confirmation
+  const vieux = { [B.ficheBillet('s')]: { data: { ticketac: { etat: 'verifie', le: 'x' }, ticketmaster: { etat: 'verifie', le: 'x' }, theatreonline: { etat: 'averifier' } } } };
+  assert.deepEqual([lire(d, vieux).ticketac.etat, lire(d, vieux).ticketmaster.etat, lire(d, vieux).theatreonline.etat], ['averifier', 'reussi', 'attente']);
+  // Un lien Fnac ajouté dans les réglages suffit à la suivre
+  const avec = appliquer(e, [{ op: 'poser', id: R.FICHE, type: 'reglages', patch: R.patch({ id: 'f', nom: 'Fnac', url: 'https://pro.exemple.fr/', cat: 'billetterie', source: 'fnac', groupe: true }) }]).fiches;
+  assert.equal(lire(d, avec).fnac.etat, 'attente');
+});
+
+test('réimporter le même état des ventes ne déplace rien et n’ajoute rien', () => {
+  const vendu = { loge: 2, face: 14, balcon: 11 }, d = K.poserContingent(S.newSeance({ date: '2026-12-30' }), V, 'ticketmaster', vendu, { total: 447.6 }), g = K.contingentDe(d, 'ticketmaster');
+  const but = V.ring.balcon.find((s) => s.seats.every((x) => !d.seats[x.id])).seats[0], bouge = S.moveTo(d, V, g, 'balcon', but).doc, encore = K.poserContingent(bouge, V, 'ticketmaster', vendu, { total: 447.6 });
+  assert.deepEqual(encore.seats, bouge.seats);
+  assert.equal(encore.groups.length, 1);
+});
+
+test('raccourcis : liens de départ, changements, ordre et adresses refusées', () => {
+  const l = R.raccourcisDe({}), noms = (x) => x.map((r) => r.id);
+  assert.deepEqual(noms(l), ['ticketac', 'billetreduc', 'trium', 'theatreonline', 'cirquebormann', 'alenvers', 'solarcreation']);
+  assert.deepEqual(noms(l.filter((r) => r.groupe)), ['ticketac', 'billetreduc', 'trium', 'theatreonline']);
+  let e = vide();
+  const poser = (p) => { e = appliquer(e, [{ op: 'poser', id: R.FICHE, type: 'reglages', patch: p }]); };
+  poser(R.monter(l, 'trium', -1));
+  assert.deepEqual(noms(R.raccourcisDe(e.fiches)).slice(0, 4), ['ticketac', 'trium', 'billetreduc', 'theatreonline']);
+  assert.equal(R.monter(R.raccourcisDe(e.fiches), 'ticketac', -1), null);
+  poser(R.patch({ id: 'ticketac', supprime: true })); poser(R.patch({ ...R.raccourcisDe(e.fiches).find((r) => r.id === 'trium'), actif: false }));
+  assert.deepEqual([noms(R.actifs(e.fiches)).includes('ticketac'), noms(R.raccourcisDe(e.fiches)).includes('trium'), noms(R.actifs(e.fiches)).includes('trium'), R.retires(e.fiches)], [false, true, false, ['ticketac']]);
+  poser({ ticketac: null });
+  assert.ok(noms(R.actifs(e.fiches)).includes('ticketac'));
+  for (const r of l) assert.equal(R.adresse(r.url).erreur, undefined, r.url);
+  assert.equal(R.adresse('pro.exemple.fr/a').url, 'https://pro.exemple.fr/a');
+  for (const u of ['javascript:alert(1)', 'data:text/html,x', 'https://moi:secret@exemple.fr/', 'https://exemple.fr/?password=x', 'https://exemple.fr/?access_token=x', 'rien', '']) assert.ok(R.adresse(u).erreur, u);
+});
+
+test('ouverture groupée : un onglet par site, réutilisé ensuite, blocages signalés', () => {
+  const l = R.raccourcisDe({}).filter((r) => r.groupe), vus = [];
+  let permis = 1;
+  const w = { open: (url) => { if (permis-- <= 0) return null; const o = { url, closed: false, opener: 'app', focus() { this.vu = (this.vu || 0) + 1; } }; vus.push(o); return o; } };
+  let r = R.ouvrirTous(l, w);
+  assert.deepEqual([r.ouvert.length, r.bloque.map((x) => x.id), vus[0].opener], [1, ['billetreduc', 'trium', 'theatreonline'], null]);
+  permis = 9; r = R.ouvrirTous(l, w);
+  assert.deepEqual([r.deja.map((x) => x.id), r.ouvert.length, r.bloque.length, vus.length, vus[0].vu], [['ticketac'], 3, 0, 4, 1]);
+  vus[1].closed = true;
+  assert.equal(R.ouvrirTous(l, w).ouvert[0].id, 'billetreduc');
+});
+
+test('état des ventes : une virgule perdue par la lecture se corrige avec le détail, sinon le montant est à vérifier', () => {
+  const m = (y, ...c) => c.map(([x, w, t]) => ({ x, w, t, y }));
+  const doc = (prix, detail) => enLignes([...m(400, [33, 48, 'Categorie'], [102, 28, 'Jauge'], [197, 95, 'Nature de clientèle'], [311, 50, 'Prix billet'], [381, 32, 'Vendu'], [559, 17, 'CA']),
+    ...m(380, [29, 28, 'CAT1'], [124, 11, '60'], [412, 5, '2'], [558, 25, prix]), ...m(360, [192, 14, 'CE'], [341, 25, '27,90'], [412, 5, '2'], [558, 25, detail]), ...m(340, [29, 28, 'CAT4'], [124, 11, '20'], [412, 5, '3'], [558, 25, '24,00'])]);
+  const lu = (a, b) => { const { etat } = interpreter(doc(a, b)); return [etat.somme, etat.montant, !!etat.montantDouteux]; };
+  assert.deepEqual(lu('55,80', '55,80'), [5, 79.8, false]);
+  assert.deepEqual(lu('5580', '55,80'), [5, 79.8, false]);
+  assert.deepEqual(lu('5580', '5580'), [5, null, true]);
+  assert.deepEqual(lu('85,80', '55,80'), [5, null, true]);
 });
 
 test('adultes et enfants du site officiel', () => {

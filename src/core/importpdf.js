@@ -233,7 +233,7 @@ const entier = (t) => { const s = t.replace(/[lI|]/g, '1').replace(/[oO]/g, '0')
 export function lireEtat(lignes) {
   const milieu = (m) => m.x + m.w / 2, vend = /^(vendus?|places? vendues?|billets? vendus?|quantite vendue)$/;
   const cats = new Map();
-  let c = null, total = null, montantTotal = null, details = 0;
+  let c = null, total = null, montantTotal = null, details = 0, cours = null;
   for (const l of lignes) {
     const ps = l.map((m) => plat(m.t).trim()), iv = ps.findIndex((t) => vend.test(t));
     if (iv >= 0) { const im = ps.findIndex((t) => /^(ca|total|montant)\b/.test(t)); c = { v: milieu(l[iv]), m: im >= 0 ? l[im] : null, cat: ps.some((t) => /^(categorie|type de tarif|tarif)/.test(t)) }; continue; }
@@ -243,15 +243,23 @@ export function lireEtat(lignes) {
     if (!c.cat) { if (total === null && v !== null) total = v; continue; }
     if (BILAN.test(plat(texte(l)))) { if (v !== null) total ??= v; if (m !== null) montantTotal ??= m; continue; }
     const libelle = l[0].t, connu = classer(libelle, 'fnac').cat || /\bcat [1-9]\b/.test(normaliser(libelle));
-    if (!connu) { if (v !== null) details += v; continue; }
-    const k = normaliser(libelle), x = cats.get(k) || { libelle, n: 0, montant: 0, incomplet: false };
+    // Détail par tarif : il sert à vérifier le montant de sa catégorie
+    if (!connu) { if (v !== null) details += v; if (cours && v !== null) { cours.dn += v; if (m === null) cours.dm = null; else if (cours.dm !== null) cours.dm += m; } continue; }
+    const k = normaliser(libelle), x = cats.get(k) || { libelle, n: 0, montant: 0, incomplet: false, dn: 0, dm: 0 };
     if (v === null) x.incomplet = true; else x.n += v;
-    if (m !== null) x.montant += m;
-    cats.set(k, x);
+    if (m === null) x.montant = null; else if (x.montant !== null) x.montant += m;
+    cats.set(k, x); cours = x;
   }
   if (!cats.size) return null;
-  const liste = [...cats.values()], somme = liste.reduce((t, x) => t + x.n, 0), ca = Math.round(liste.reduce((t, x) => t + x.montant, 0) * 100) / 100, p = plat(lignes.map(texte).join(' '));
-  return { cats: liste, total: total ?? (details || null), somme, montant: montantTotal ?? (ca || null), ressemble: /nature de clientele/.test(p) && /[jt]auge/.test(p) ? 'ticketmaster' : null };
+  // « 55,80 » lu « 5580 » : le montant de la catégorie vient alors de ses détails, si leurs quantités tombent juste. Sinon il est à vérifier.
+  let douteux = false;
+  const liste = [...cats.values()].map(({ dn, dm, ...x }) => {
+    const sur = dn === x.n && dn > 0 && dm !== null, lu = x.montant ?? (sur ? dm : null);
+    if (c.m && !x.incomplet && ((lu === null && x.n > 0) || (sur && lu !== null && Math.abs(lu - dm) > 0.01))) douteux = true;
+    return { ...x, montant: Math.round((lu || 0) * 100) / 100 };
+  });
+  const somme = liste.reduce((t, x) => t + x.n, 0), ca = Math.round(liste.reduce((t, x) => t + x.montant, 0) * 100) / 100, p = plat(lignes.map(texte).join(' '));
+  return { cats: liste, total: total ?? (details || null), somme, montant: montantTotal ?? (douteux ? null : ca || null), ...(douteux && montantTotal === null ? { montantDouteux: true } : {}), ressemble: /nature de clientele/.test(p) && /[jt]auge/.test(p) ? 'ticketmaster' : null };
 }
 function lireAnnonce(p, a) {
   const c = p.match(/\b(\d+) (?:commandes?|reservations?)\b/), n = p.match(/\b(\d+) (?:places?|billets?)\b(?! (?:offerte?|achetee?|gratuite?))/), m = p.match(/(\d[\d ]*(?:[.,]\d{1,2})? ?(?:€|eur)(?:\d\d\b)?)/);

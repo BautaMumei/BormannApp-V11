@@ -14,6 +14,8 @@ import Sheet from './ui/Sheet.jsx';
 import { Menu, Search, Share2, Undo2 } from 'lucide-react';
 import { Dialogues } from './ui/dialogue.jsx';
 import { Icone } from './ui/icones.jsx';
+import { AccesRapides } from './ui/Raccourcis.jsx';
+import { peut } from './core/droits.js';
 import Recherche from './ui/Recherche.jsx';
 import Connexion from './Connexion.jsx';
 import ClientPlan from './ClientPlan.jsx';
@@ -169,6 +171,7 @@ function Coquille({ mode, conf: c, session, depart, changerSession }) {
     sortir: () => { sortir(c, jeton).catch(() => {}); ecrire('partage', undefined).then(() => changerSession(null)); }, connecter: () => { prefs.set('session', null); changerSession(c ? null : { connexion: true }); },
     share: () => setShare(true),
     // Sans base partagée, il n'y a personne à qui cacher quoi que ce soit : tout est ouvert sur l'appareil
+    peut: (action) => peut({ poste, gestion: !partage || !!etat.gestion }, action),
     gestion: !partage || !!etat.gestion, gestionPrete: etat.gestionPrete,
     ouvrirGestion: async (code) => { const r = await jouer(() => ouvrirGestion(c, jeton, code)); if (r.ok) await m.gestion(true); return r; },
     fermerGestion: async () => { await m.synchroniser(); await jouer(() => fermerGestion(c, jeton)); passe.current = []; await m.gestion(false); say('Accès gestion refermé sur cet appareil.'); },
@@ -191,7 +194,7 @@ function Coquille({ mode, conf: c, session, depart, changerSession }) {
           ) : <span className="espace" />}
           <button className="chercher" onClick={() => setCherche(true)} aria-label="Rechercher"><Search className="ic" size={19} aria-hidden="true" /><span>Rechercher</span><kbd>Ctrl K</kbd></button>
           <button className={`statut ${m.statut}`} title={STATUT[m.statut]} onClick={() => (m.statut === 'session' ? changerSession(null) : go('reglages'))}>{STATUT[m.statut]}</button>
-          <div className="top-act">{mod.seance && doc && <button className="rond large-seul" title="Envoyer une copie" aria-label="Envoyer" onClick={() => setShare(true)}><Share2 size={20} aria-hidden="true" /></button>}<button className="rond" title="Annuler la dernière action" aria-label="Annuler" onClick={undo} disabled={!passe.current.length}><Undo2 size={21} aria-hidden="true" /></button></div>
+          <div className="top-act"><AccesRapides app={app} />{mod.seance && doc && <button className="rond large-seul" title="Envoyer une copie" aria-label="Envoyer" onClick={() => setShare(true)}><Share2 size={20} aria-hidden="true" /></button>}<button className="rond" title="Annuler la dernière action" aria-label="Annuler" onClick={undo} disabled={!passe.current.length}><Undo2 size={21} aria-hidden="true" /></button></div>
         </header>
         <div className="page">
           {mod.seance && !doc

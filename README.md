@@ -27,6 +27,10 @@ Code oublié : exécuter `delete from bormann.equipe; delete from bormann.sessio
 |---|---|
 | `src/core/` | Règles sans écran : placement, séances, `moteur.js` (synchronisation), `importpdf.js`, `finances.js`, `amenagement.js`, `types.js` (champs des fiches) |
 | `src/core/programme.js` | Spectacle en cours : dates, horaire, zones condamnées par défaut |
+| `src/core/raccourcis.js` | Liens vers les billetteries, le site officiel et les productions : source unique du menu, de la page Billetteries et des réglages. Aucun identifiant |
+| `src/core/billetterie.js` | État des importations par séance. Une absence de document n'est jamais une absence de ventes |
+| `src/core/droits.js` | Ce que chaque profil peut voir à l'écran. La base doit appliquer les mêmes règles |
+| `src/core/distant.js` | Seul fichier qui parle à la base : c'est lui qui changera pour un autre serveur |
 | `src/modules/` | Une page par rubrique, inscrite dans `modules/index.js` |
 | `src/ui/` | Éléments partagés |
 | `supabase/` | Script de la base |

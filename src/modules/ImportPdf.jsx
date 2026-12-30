@@ -4,7 +4,8 @@ import { SOURCES, dateLabel, plural, sum } from '../core/seance.js';
 import { extraire, importer, interpreter, masquer, rapprocher } from '../core/importpdf.js';
 import { classer, indicePrix, normaliser } from '../core/nomenclature.js';
 import { contingentDe, court, poserContingent } from '../core/contingent.js';
-import { BILLETTERIES, noter } from '../core/billetterie.js';
+import { BILLETTERIES, ETATS_BILLET, noter, suivi } from '../core/billetterie.js';
+import { LienSite } from '../ui/Raccourcis.jsx';
 import { Quantites, Recoupement, Revendeur, entiers } from '../ui/SansNom.jsx';
 
 const ETAT = { nouveau: 'Nouvelle', modifie: 'Modifiée', identique: 'Déjà là', annule: 'Annulée', annule_inconnu: 'Annulée' };
@@ -15,9 +16,30 @@ const GENRE = {
   justificatif: 'C’est un justificatif qui couvre plusieurs séances. Il ne concerne pas une séance précise. Rien n’est importé.',
 };
 const QUOI = { commandes: 'commandes', places: 'places', montant: '€' };
+const nombreDe = (c, v) => v.toLocaleString('fr-FR', c.quoi === 'montant' ? { minimumFractionDigits: 2 } : undefined);
 const lisible = (f) => /^image\/(jpeg|png|webp)$|pdf$/i.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
 
-export default function ImportPdf({ app, onClose }) {
+// Ce qui reste à vérifier après l'import, sans jamais recopier un nom
+function reserves(l, plan, etat) {
+  const m = [], garde = l.rows.filter((r) => r.garder && !r.annule).reduce((t, r) => t + r.n, 0);
+  if (l.date && l.quandMeme) m.push('Le document porte une autre date que la séance.');
+  if (etat) {
+    if (l.etat.total !== null && sum(entiers(etat.n)) !== l.etat.total) m.push(`${sum(entiers(etat.n))} places importées, le document en annonce ${l.etat.total}.`);
+    if (l.etat.montantDouteux) m.push('Montant mal lu sur le document.');
+    return m;
+  }
+  for (const c of l.controles) if (c.quoi === 'places' ? garde !== c.annonce : !c.ok) m.push(c.quoi === 'places' ? `${garde} places gardées, le document en annonce ${c.annonce}.` : `${CATS[c.quoi]?.label || c.quoi[0].toUpperCase() + c.quoi.slice(1)} : ${c.lu.toLocaleString('fr-FR')} lu, ${c.annonce.toLocaleString('fr-FR')} annoncé.`);
+  if (l.sansNom) m.push(`${plural(l.sansNom, 'ligne')} sans nom, non importée${l.sansNom > 1 ? 's' : ''}.`);
+  const change = plan.lignes.filter((x) => x.etat === 'modifie' && x.r.garder).length, annule = plan.lignes.filter((x) => x.etat === 'annule').length;
+  if (change && !l.modifs) m.push(`${plural(change, 'réservation')} modifiée${change > 1 ? 's' : ''} chez le revendeur, non appliquée${change > 1 ? 's' : ''}.`);
+  if (annule) m.push(`${plural(annule, 'réservation')} annulée${annule > 1 ? 's' : ''} par le revendeur.`);
+  if (plan.disparues.length) m.push(`${plural(plan.disparues.length, 'réservation')} de la séance absente${plan.disparues.length > 1 ? 's' : ''} du document.`);
+  return m;
+}
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+// attendu : le revendeur choisi dans le panneau, proposé quand le document ne dit pas d'où il vient
+export default function ImportPdf({ app, onClose, attendu = '', avecLiens }) {
   const [lus, setLus] = useState([]); // un élément par fichier
   const [occupe, setOccupe] = useState('');
   const [survol, setSurvol] = useState(false);
@@ -32,9 +54,12 @@ export default function ImportPdf({ app, onClose }) {
         try {
           const { lignes, image } = await extraire(f, (k) => setOccupe(`Lecture de l’image ${rang}${Math.round(k * 100)} %`));
           const x = interpreter(lignes, { retenues: table, fichier: nom });
-          r = { ...x, image, lignes, devine: !!x.source, source: x.source || (x.genre === 'etat' ? '' : 'autre'), vide: !lignes.length, rows: x.rows.map((y) => ({ ...y, garder: true })) };
+          r = { ...x, image, lignes, devine: !!x.source, source: x.source || attendu || (x.genre === 'etat' ? '' : 'autre'), vide: !lignes.length, rows: x.rows.map((y) => ({ ...y, garder: true })) };
         } catch (e) { console.error(e); r = { erreur: true }; }
       }
+      const src = r.source && r.source !== 'autre' ? r.source : attendu, rate = r.erreur ? 'Le fichier n’a pas pu être ouvert.' : r.vide ? 'Aucun texte lu dans le document.' : r.genre === 'illisible' || (r.genre === 'liste' && !r.rows.length) ? 'Aucune réservation reconnue dans le document.' : '';
+      // Un document raté laisse une trace, sans effacer une importation déjà réussie
+      if (rate && SUIVIES.has(src) && !suivi(doc, app.etat.fiches).find((s) => s.source === src).places) app.agir([noter(app.etat.fiches, doc.id, src, 'erreur', { par: app.poste, motifs: [rate] })]);
       setLus((l) => [...l, { rows: [], controles: [], source: 'autre', nom, ...r }]);
     }
     setOccupe('');
@@ -44,6 +69,16 @@ export default function ImportPdf({ app, onClose }) {
     addEventListener('paste', coller);
     return () => removeEventListener('paste', coller);
   });
+  // Bouton utile sur tablette et téléphone, où il n'y a pas de clavier
+  const presse = typeof navigator !== 'undefined' && !!navigator.clipboard?.read;
+  const collerBouton = async () => {
+    try {
+      const f = [];
+      for (const x of await navigator.clipboard.read()) { const t = x.types.find((k) => /^image\/(png|jpeg|webp)$/.test(k)); if (t) f.push(new File([await x.getType(t)], `Capture collée.${t.slice(6)}`, { type: t })); }
+      if (f.length) lire(f); else app.say('Il n’y a pas d’image dans le presse-papiers.');
+    } catch { app.say('Le navigateur n’a pas autorisé la lecture du presse-papiers. Collez avec le clavier, ou choisissez le fichier.'); }
+  };
+  const liens = avecLiens && suivi(doc, app.etat.fiches).filter((s) => s.configure);
   const maj = (i, patch) => setLus(lus.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const majLigne = (i, k, patch) => maj(i, { rows: lus[i].rows.map((r, j) => (j === k ? { ...r, ...patch } : r)) });
   // La catégorie suit l'origine choisie et les correspondances retenues, sauf correction à la main
@@ -58,23 +93,27 @@ export default function ImportPdf({ app, onClose }) {
   const bloque = lus.some((l, i) => (l.rows.length || etats[i]) && autreDate(l) && !l.quandMeme) || etats.some((e, i) => e && (!lus[i].source || !sum(entiers(e.n))));
   const sansNom = etats.reduce((t, e, i) => t + (e && lus[i].source ? sum(entiers(e.n)) : 0), 0);
   const pret = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && x.r.cat && x.r.n > 0).length, 0);
+  // Rien de neuf, mais le document a bien été relu : on peut le noter
+  const relu = lus.some((l, i) => l.rows.length && plans[i].lignes.some((x) => x.etat === 'identique'));
   const incomplet = lus.reduce((t, l, i) => t + plans[i].lignes.filter((x) => retenu(l, x) && (!x.r.cat || !x.r.n)).length, 0);
   const valider = () => {
     let d = doc, a = 0, m = 0, fiches = app.etat.fiches;
-    const notes = [], note = (source, lu) => { if (!SUIVIES.has(source)) return; const o = noter(fiches, doc.id, source, 'verifie', { par: app.poste, lu }); notes.push(o); fiches = { ...fiches, [o.id]: { data: { ...(fiches[o.id]?.supprimee ? {} : fiches[o.id]?.data), ...o.patch } } }; };
-    lus.forEach((l) => { if (!l.rows.length) return; const r = importer(d, venue, rapprocher(d, lignesDe(l), l.source).lignes.filter((x) => retenu(l, x)), l.source); d = r.doc; a += r.ajoutees; m += r.modifiees; note(l.source, { nom: l.nom, places: l.rows.filter((x) => x.garder && !x.annule).reduce((t, x) => t + x.n, 0), ajoutees: r.ajoutees, modifiees: r.modifiees }); });
+    const notes = [], motifs = {}, note = (source, lu, m) => { if (!SUIVIES.has(source)) return; (motifs[source] ||= []).push(...m); const o = noter(fiches, doc.id, source, motifs[source].length ? 'averifier' : 'reussi', { par: app.poste, lu, motifs: motifs[source] }); notes.push(o); fiches = { ...fiches, [o.id]: { data: { ...(fiches[o.id]?.supprimee ? {} : fiches[o.id]?.data), ...o.patch } } }; };
+    lus.forEach((l, i) => { if (!l.rows.length) return; const res = reserves(l, plans[i], null), r = importer(d, venue, rapprocher(d, lignesDe(l), l.source).lignes.filter((x) => retenu(l, x)), l.source); d = r.doc; a += r.ajoutees; m += r.modifiees; note(l.source, { nom: l.nom, places: l.rows.filter((x) => x.garder && !x.annule).reduce((t, x) => t + x.n, 0), ajoutees: r.ajoutees, modifiees: r.modifiees }, res); });
     // Les quantités sans nom viennent après les listes nominatives du même revendeur, pour n'en garder que le reste
-    lus.forEach((l, i) => { if (!etats[i]) return; const v = entiers(etats[i].n); d = poserContingent(d, venue, l.source, v, { total: l.etat.montant }); note(l.source, { nom: l.nom, places: sum(v) }); });
-    app.change(d, [(a || !sansNom) && `${plural(a, 'réservation')} ajoutée${a > 1 ? 's' : ''}`, m && `${m} modifiée${m > 1 ? 's' : ''}`, sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(', ') + '.', notes);
+    lus.forEach((l, i) => { if (!etats[i]) return; const v = entiers(etats[i].n); d = poserContingent(d, venue, l.source, v, { total: l.etat.montant }); note(l.source, { nom: l.nom, places: sum(v) }, reserves(l, plans[i], etats[i])); });
+    app.change(d, !a && !m && !sansNom ? 'Déjà à jour, relecture notée.' : [(a || !sansNom) && `${plural(a, 'réservation')} ajoutée${a > 1 ? 's' : ''}`, m && `${m} modifiée${m > 1 ? 's' : ''}`, sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(', ') + '.', notes);
     onClose();
   };
   const retenir = (l, libelle, cat) => { const k = normaliser(libelle), num = k.match(/\bcat [1-9]\b/)?.[0] || k; app.poser('reglages', 'categories', { [l.source]: { ...table[l.source], [num]: cat } }, `« ${libelle} » sera toujours lu ${CATS[cat].label} pour ${SOURCES[l.source].label}.`); };
   return (
     <div>
+      {liens && <div className="liens-import">{liens.map((s) => <LienSite key={s.source} r={s.lien} className={`btn sm ${s.etat}`}><i title={ETATS_BILLET[s.etat]} />{s.lien.nom}</LienSite>)}</div>}
       <label className={`depot ${survol ? 'on' : ''}`} onDragOver={(e) => { e.preventDefault(); setSurvol(true); }} onDragLeave={() => setSurvol(false)} onDrop={(e) => { e.preventDefault(); setSurvol(false); if (!occupe) lire([...e.dataTransfer.files]); }}>
-        <b aria-live="polite">{occupe || 'Glissez les PDF ou les images ici'}</b><span>Touchez pour choisir des fichiers, ou collez une capture d’écran avec Ctrl V. Tout est lu sur cet appareil, rien n’est envoyé.</span>
+        <b aria-live="polite">{occupe || 'Glissez les PDF ou les images ici'}</b><span>Touchez pour choisir des fichiers, ou collez une capture d’écran avec {MAC ? 'Cmd V' : 'Ctrl V'}. Tout est lu sur cet appareil, rien n’est envoyé.</span>
         <input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" multiple disabled={!!occupe} onChange={(e) => { lire([...e.target.files]); e.target.value = ''; }} />
       </label>
+      {presse && <button className="btn coller" disabled={!!occupe} onClick={collerBouton}>Coller une capture</button>}
       {lus.map((l, i) => {
         const { lignes, disparues } = plans[i], modifs = lignes.filter((x) => x.etat === 'modifie' && x.r.garder);
         const libelles = [...new Map(lignes.filter((x) => x.r.choisi && x.r.libelle && classer(x.r.libelle, l.source, table).cat !== x.r.choisi).map((x) => [normaliser(x.r.libelle), x.r])).values()];
@@ -94,7 +133,7 @@ export default function ImportPdf({ app, onClose }) {
               {l.source && <>
                 {!l.date && <p className="hint">Aucune date de séance trouvée dans ce document : vérifiez qu’il concerne bien {dateLabel(doc)}.</p>}
                 {l.image && <p className="hint">Lu sur une image : comparez les quantités avec l’original.</p>}
-                {l.etat.total !== null && <ul className="controles"><li className={sum(entiers(etats[i].n)) === l.etat.total ? 'ok' : 'ko'}>{sum(entiers(etats[i].n)) === l.etat.total ? '✓' : '✗'} {plural(sum(entiers(etats[i].n)), 'place')}{sum(entiers(etats[i].n)) !== l.etat.total && `, le document annonce ${l.etat.total}`}</li>{l.etat.montant !== null && <li className="ok">{l.etat.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} €</li>}</ul>}
+                {l.etat.total !== null && <ul className="controles"><li className={sum(entiers(etats[i].n)) === l.etat.total ? 'ok' : 'ko'}>{sum(entiers(etats[i].n)) === l.etat.total ? '✓' : '✗'} {plural(sum(entiers(etats[i].n)), 'place')}{sum(entiers(etats[i].n)) !== l.etat.total && `, le document annonce ${l.etat.total}`}</li>{l.etat.montant !== null && <li className="ok">{l.etat.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} €</li>}{l.etat.montantDouteux && <li className="ko">✗ Montant mal lu, à vérifier</li>}</ul>}
                 <Quantites n={etats[i].n} onChange={(n) => maj(i, { n })} />
                 {!l.n && etats[i].inconnus.length > 0 && <p className="alert">Catégorie inconnue chez {court(l.source)} : {etats[i].inconnus.map((c) => `${c.libelle} (${c.n})`).join(', ')}. Ajoutez ces places dans la bonne case, ou réglez la correspondance dans Réglages.</p>}
                 <Recoupement doc={doc} source={l.source} n={etats[i].n} />
@@ -107,7 +146,7 @@ export default function ImportPdf({ app, onClose }) {
                 {autreDate(l) && <div className="alert"><p>Ce document concerne {dateLabel({ date: l.date, time: l.heure || '' })}. La séance ouverte est {dateLabel(doc)}.</p><label className="coche"><input type="checkbox" checked={!!l.quandMeme} onChange={(e) => maj(i, { quandMeme: e.target.checked })} />Importer quand même dans la séance ouverte</label></div>}
                 {!l.date && <p className="hint">Aucune date de séance trouvée dans ce document : vérifiez qu’il concerne bien {dateLabel(doc)}.</p>}
                 {l.image && <p className="hint">Lu sur une image : comparez les nombres et les noms avec l’original.</p>}
-                {l.controles.length > 0 && <ul className="controles">{l.controles.map((c) => <li key={c.quoi} className={c.ok ? 'ok' : 'ko'}>{c.ok ? '✓' : '✗'} {CATS[c.quoi]?.label || ''} {c.lu.toLocaleString('fr-FR')} {QUOI[c.quoi] || ''}{!c.ok && `, le document annonce ${c.annonce.toLocaleString('fr-FR')}`}</li>)}</ul>}
+                {l.controles.length > 0 && <ul className="controles">{l.controles.map((c) => <li key={c.quoi} className={c.ok ? 'ok' : 'ko'}>{c.ok ? '✓' : '✗'} {CATS[c.quoi]?.label || ''} {nombreDe(c, c.lu)} {QUOI[c.quoi] || ''}{!c.ok && `, le document annonce ${nombreDe(c, c.annonce)}`}</li>)}</ul>}
                 {l.controles.some((c) => !c.ok) && <p className="alert">Les totaux ne correspondent pas au document. Vérifiez les lignes avant de valider.</p>}
                 <div className="defile"><table className="lu"><thead><tr><th></th><th>Nom</th><th>Pers.</th><th>Catégorie</th><th>Numéro</th><th>État</th></tr></thead>
                   <tbody>{lignes.map(({ r, etat, avant }, k) => {
@@ -137,7 +176,7 @@ export default function ImportPdf({ app, onClose }) {
         );
       })}
       {incomplet > 0 && <p className="alert">{plural(incomplet, 'ligne')} sans catégorie ou sans nombre : complétez ou décochez.</p>}
-      {lus.some((l, i) => l.rows.length || etats[i]) && <button className="btn gold big" disabled={!(pret || sansNom) || incomplet > 0 || bloque || !!occupe} onClick={valider}>{etats.some((e, i) => e && !lus[i].source) ? 'Choisissez d’abord le revendeur' : pret || sansNom ? `Ajouter et placer ${[pret && plural(pret, 'réservation'), sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(' et ')}` : 'Rien de nouveau à ajouter'}</button>}
+      {lus.some((l, i) => l.rows.length || etats[i]) && <button className="btn gold big" disabled={!(pret || sansNom || relu) || incomplet > 0 || bloque || !!occupe} onClick={valider}>{etats.some((e, i) => e && !lus[i].source) ? 'Choisissez d’abord le revendeur' : pret || sansNom ? `Ajouter et placer ${[pret && plural(pret, 'réservation'), sansNom && `${plural(sansNom, 'vente')} sans nom`].filter(Boolean).join(' et ')}` : relu ? 'Déjà à jour : noter la relecture' : 'Rien de nouveau à ajouter'}</button>}
     </div>
   );
 }
