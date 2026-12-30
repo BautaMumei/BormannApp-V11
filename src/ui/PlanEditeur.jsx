@@ -1,19 +1,19 @@
 // Éditeur de plan de salle. lecture : le même plan, à regarder et télécharger, sans rien pouvoir changer (page du client).
 import { confirmer, demander } from './dialogue.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { ARRIERE, BALCONS_AV, BALCON_DJ, ESPACES, ETATS_GRADIN, ETATS_ZONE, LIEU, MAX_TRAITEURS, MODELES, OBJETS, RANGS_GRADIN, RANGS_TABLE, balconsOuverts, cadre, caler, capacite, choixRapide, equiperBalcons, hallHabituel, detailZone, espaceDe, espacesDe, etatChoisi, etatDe, etatRang, metre, nettoyer, numeroter, objet, ouvrirBalcons, planVide, poserRang, rangsBarres, rangsTable, reglerTraiteurs, surBalcon, tableVestiaire, traiteurs } from '../core/amenagement.js';
+import { ARRIERE, BALCONS_AV, BALCON_DJ, ESPACES, ETATS_GRADIN, ETATS_ZONE, LIEU, MAX_TRAITEURS, MODELES, OBJETS, RANGS_GRADIN, RANGS_TABLE, balconsOuverts, cadre, caler, capacite, choixRapide, equiperBalcons, hallHabituel, detailZone, espaceDe, espacesDe, etatChoisi, etatDe, etatRang, metre, nettoyer, numeroter, objet, orientation, ouvrirBalcons, planVide, poserRang, rangsBarres, rangsTable, reglerTraiteurs, surBalcon, tableVestiaire, traiteurs } from '../core/amenagement.js';
 import { CATS, CAT_KEYS, RANGS } from '../core/venue.js';
 import { plural } from '../core/seance.js';
 import Dessin, { gradin } from './Dessin.jsx';
 import Sheet from './Sheet.jsx';
 
-export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lecture, modeles = [], onEnregistrer, onRetour, onModele, onOterModele, onLieu, onExporter }) {
+export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, converti, lecture, modeles = [], onEnregistrer, onRetour, onModele, onOterModele, onLieu, onExporter }) {
   const [plan, setPlan] = useState(() => (depart ? nettoyer({ ...planVide(), ...depart }) : planVide()));
   const [sel, setSel] = useState(null);
   const [zone, setZone] = useState(null);
   const [espace, setEspace] = useState(null);
   const [sheet, setSheet] = useState(null);
-  const [sale, setSale] = useState(!depart && !lecture);
+  const [sale, setSale] = useState((!depart || !!converti) && !lecture);
   const actifs = espacesDe(plan);
   const [vue, setVue] = useState(() => cadre(actifs, lieu));
   const passe = useRef([]), svg = useRef(null), geste = useRef(null), doigts = useRef(new Map());
@@ -89,7 +89,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
     let x = caler((vue.x + vue.w / 2) / u), y = caler((vue.y + vue.h / 2) / u);
     const ou = espaceDe({ x, y }, lieu);
     if (ou ? !actifs.includes(ou) : actifs.length) { const k = actifs.find((q) => q !== 'abords') || 'chapiteau'; [x, y] = k === 'chapiteau' ? [0, 0] : k === 'coursives' ? [-17.5, 0] : [lieu[k].x, lieu[k].y]; }
-    const n = objet(t, x, y); changer({ ...plan, objets: [...plan.objets, n] }); choisir(n.id); setSheet(null);
+    const n = objet(t, x, y, { r: orientation({ x, y }, lieu) }); changer({ ...plan, objets: [...plan.objets, n] }); choisir(n.id); setSheet(null);
   };
   const basculer = (k) => {
     const l = actifs.includes(k) ? actifs.filter((x) => x !== k) : Object.keys(ESPACES).filter((x) => x === k || actifs.includes(x));
@@ -125,6 +125,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
       <div className="am-vues">
         <div className="puces" role="group" aria-label="Espaces utilisés">{!lecture && Object.entries(ESPACES).map(([k, t]) => <button key={k} aria-pressed={actifs.includes(k)} className={actifs.includes(k) ? '' : 'off'} onClick={() => basculer(k)}>{t}</button>)}
           {actifs.length > 1 && <select aria-label="Cadrer la vue" value="" onChange={(e) => setVue(e.target.value === 'tout' ? tout : cadre([e.target.value], lieu))}><option value="" disabled>Voir de près…</option><option value="tout">Tout</option>{actifs.map((k) => <option key={k} value={k}>{ESPACES[k]}</option>)}</select>}</div>
+        {converti && sale && <p className="alert am-alerte">Les dimensions du site ont été corrigées. Les objets posés hors du chapiteau ont été replacés : vérifiez-les, puis enregistrez.</p>}
         {!lecture && pax > cap.total && <p className="alert am-alerte">Il manque {pax - cap.total} places pour les {pax} participants prévus.</p>}
       </div>
       <div className="am-corps">
@@ -154,7 +155,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
                 {nombre('w', OBJETS[o.t].rond ? 'Diamètre (m)' : 'Longueur (m)')}
                 {!OBJETS[o.t].rond && nombre('h', 'Largeur (m)')}
                 {(OBJETS[o.t].table || OBJETS[o.t].places > 0) && nombre('places', 'Personnes', 1, 0, 40)}
-                <label className="f">Rotation<input type="range" min="0" max="345" step="15" value={o.r} onChange={(e) => majObjet({ r: +e.target.value })} /></label>
+                <label className="f">Rotation<input type="range" min="0" max="355" step="5" value={o.r} onChange={(e) => majObjet({ r: +e.target.value })} /></label>
               </div>
               <div className="row"><button className="btn" onClick={() => { const c = { ...o, id: objet(o.t, 0, 0).id, x: o.x + o.w + 1, nom: '' }; changer({ ...plan, objets: [...plan.objets, c] }); setSel(c.id); }}>Dupliquer</button><button className="btn danger-s" onClick={oter}>Supprimer</button></div>
             </>
@@ -173,8 +174,8 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
               <h3>{ESPACES[espace]}</h3>
               {espace === 'coursives' && reglagesCoursives}
               {espace === 'hall' && <><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall'), ...hallHabituel(lieu)] })}>Remettre le mobilier habituel</button><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall') })}>Vider le hall</button></>}
-              {onLieu && <><p className="hint">Taille et position en mètres depuis le centre de la piste. Ce réglage vaut pour tous les événements.</p>
-                <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', 'Longueur'], ['h', 'Largeur'], ['x', 'Vers la droite'], ['y', 'Vers la face']]).map(([k, t]) => <label key={k} className="f">{t} (m)<input type="number" step="0.5" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
+              {onLieu && <><p className="hint">Mesuré sur une photo aérienne, à 50 cm près. Corrigez ici après un relevé sur place. Position en mètres depuis le centre de la piste. Ce réglage vaut pour tous les événements.</p>
+                <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', 'Longueur'], ['h', 'Largeur'], ['x', 'Vers la droite'], ['y', 'Vers la face'], ['r', 'Orientation']]).map(([k, t]) => <label key={k} className="f">{t} ({k === 'r' ? 'degrés' : 'm'})<input type="number" step="0.1" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
               <button className="btn wide-btn" onClick={() => basculer(espace)}>Ne pas utiliser cet espace</button>
             </>
           ) : (
@@ -193,7 +194,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, lec
               <button className="btn wide-btn" onClick={() => changer(numeroter(plan))}>Numéroter les tables</button>
               {onModele && <button className="btn wide-btn" onClick={async () => { const nom = await demander('Nom de cette configuration ?', titre); if (nom?.trim()) onModele(nom.trim(), plan); }}>Garder comme modèle</button>}
               <div className="champs"><label className="f">Personnes par loge<input type="number" min="0" max="12" value={plan.loge} onChange={(e) => changer({ ...plan, loge: Math.min(12, Math.max(0, Math.floor(+e.target.value) || 0)) })} /></label></div>
-              <p className="hint">Piste de 13 m et chapiteau de 32 m à l’échelle. Les espaces autour suivent votre dessin ; leurs longueurs restent à mesurer. Ce plan ne remplace pas la validation de sécurité de l’événement.</p>
+              <p className="hint">Piste de 13 m et chapiteau de 32 m à l’échelle. Les espaces autour sont mesurés sur une photo aérienne, à 50 cm près ; les coursives et le SAS restent à mesurer sur place. Ce plan ne remplace pas la validation de sécurité de l’événement.</p>
             </>
           )}
           {!lecture && (o || z || espace) && <button className="btn wide-btn" onClick={() => choisir()}>Terminé</button>}

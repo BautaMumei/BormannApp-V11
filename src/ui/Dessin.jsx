@@ -11,25 +11,32 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
   const siege = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <circle key={q.id} cx={Math.cos(a) * r} cy={Math.sin(a) * r} r="2.6" className="am-siege" />; };
   // Une barre verticale vue de dessus, à intervalle régulier
   const barre = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <rect key={q.id} x={Math.cos(a) * r - 1.5} y={Math.sin(a) * r - 1.5} width="3" height="3" className="am-barre" />; };
-  const bout = BORD + 3 + lieu.coursives.largeur * u, lettre = (e) => Math.max(10, Math.min(30, Math.min(e.w, e.h) * 1.4));
+  const bout = BORD + 3 + lieu.coursives.largeur * u, lettre = (e) => Math.max(6, Math.min(30, Math.min(e.w, e.h) * 1.4, (e.w * u) / (e.nom.length * 0.62)));
   const rayon = (a, r0, r1, c) => <path key={`${c}${a}`} className={c} d={`M${pt(r0, a)}L${pt(r1, a)}`} />;
   const rc = BORD + 3 + (lieu.coursives.largeur * u) / 2;
+  const espaceDessine = (k) => {
+    const e = lieu[k];
+    return (
+        <g key={k} data-espace={k} className={`am-espace ${e.dehors ? 'dehors' : ''} ${espace === k ? 'sel' : ''}`}>
+          <g transform={`translate(${e.x * u} ${e.y * u}) rotate(${e.r})`}><rect x={(-e.w / 2) * u} y={(-e.h / 2) * u} width={e.w * u} height={e.h * u} rx={k === 'hall' ? 2.2 * u : 2} />
+            {k === 'hall' && MATS.map(([x, y]) => <g key={x} className="am-mat"><rect x={x * e.w * u - 4} y={y * e.h * u - 4} width="8" height="8" rx="1" /><text x={x * e.w * u} y={y * e.h * u + 13}>Mât</text></g>)}</g>
+          <text style={{ fontSize: lettre(e) }} x={e.x * u} y={e.y * u} dy=".35em">{e.nom}</text>
+        </g>
+    );
+  };
   return (
     <>
       {actifs.includes('abords') && <g className="am-abords">
-        {ABORDS.batiments.map((b) => <g key={b.nom}><rect x={b.x * u} y={b.y * u} width={b.w * u} height={b.h * u} rx="14" /><text fontSize="22" x={(b.x + b.w / 2) * u} y={(b.y + b.h / 2) * u} dy=".35em">{b.nom}</text></g>)}
+        {ABORDS.batiments.map((b) => <g key={b.nom} transform={`translate(${b.x * u} ${b.y * u}) rotate(${b.r})`}><rect x={(-b.w / 2) * u} y={(-b.h / 2) * u} width={b.w * u} height={b.h * u} rx="3" /><text style={{ fontSize: Math.min(24, b.w * 6.5) }} transform="rotate(-90)" dy=".35em">{b.nom}</text></g>)}
         {ABORDS.barrieres.map((l, i) => <path key={i} d={`M${l.map(([x, y]) => `${x * u} ${y * u}`).join('L')}`} />)}
         <text fontSize="16" x={ABORDS.secours[0] * u} y={ABORDS.secours[1] * u}>Sortie de secours</text>
       </g>}
-      {actifs.filter((k) => !['chapiteau', 'coursives', 'abords'].includes(k)).map((k) => { const e = lieu[k]; return (
-        <g key={k} data-espace={k} className={`am-espace ${e.dehors ? 'dehors' : ''} ${espace === k ? 'sel' : ''}`}>
-          <rect x={(e.x - e.w / 2) * u} y={(e.y - e.h / 2) * u} width={e.w * u} height={e.h * u} rx={e.dehors ? 2 : 18} /><text fontSize={lettre(e)} x={e.x * u} y={e.y * u} dy=".35em">{e.nom}</text>
-          {k === 'hall' && MATS.map(([x, y]) => <g key={x} className="am-mat"><rect x={(e.x + x * e.w) * u - 7} y={(e.y + y * e.h) * u - 7} width="14" height="14" rx="1" /><text x={(e.x + x * e.w) * u} y={(e.y + y * e.h) * u + 17}>Mât</text></g>)}
-        </g>); })}
+      {actifs.filter((k) => !['chapiteau', 'coursives', 'abords', 'sas'].includes(k)).map(espaceDessine)}
       {actifs.includes('coursives') && <g data-espace="coursives" className={`am-espace coursives ${espace === 'coursives' ? 'sel' : ''}`}><circle r={rc} strokeWidth={lieu.coursives.largeur * u} />
         <text transform={`translate(${-bout + 12} 0) rotate(-90)`} dy=".35em">Coursive gauche (traiteurs)</text><text transform={`translate(${bout - 12} 0) rotate(90)`} dy=".35em">Coursive droite (vestiaires)</text><text y={-rc} dy=".35em">Loges artistes</text>
         {COURSIVES.cloisons.map((a) => rayon(a, BORD + 3, bout, 'am-cloison'))}{COURSIVES.rideaux.map((a) => rayon(a, BORD + 3, bout, 'am-rideau'))}
         {COURSIVES.acces.map(([a, t]) => <g key={t}>{rayon(a - 4, bout, bout + 22, 'am-cloison')}{rayon(a + 4, bout, bout + 22, 'am-cloison')}<text x={Math.cos(rad(a)) * (bout + 34)} y={Math.sin(rad(a)) * (bout + 30)} dy=".35em" style={{ textAnchor: Math.abs(Math.cos(rad(a))) < 0.2 ? 'middle' : Math.cos(rad(a)) < 0 ? 'end' : 'start' }}>{t}</text></g>)}</g>}
+      {actifs.includes('sas') && espaceDessine('sas')}
       {chap && <>
         <circle r={BORD + 3} className="am-toile" />
         <circle r="93" className="piste" />
@@ -51,6 +58,8 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
       </>}
       {visibles(plan, lieu).sort((a, b) => !!OBJETS[b.t].zone - !!OBJETS[a.t].zone).map((o) => {
         const d = OBJETS[o.t], w = o.w * u, h = o.h * u, nb = d.table ? +o.places || 0 : 0;
+        // Le nom d'un meuble tient dans le meuble : il devient lisible en s'approchant
+        const nom = o.nom || (d.table || d.muet ? '' : d.nom), taille = Math.max(2.6, Math.min(9, w / (nom.length * 0.6 || 1)));
         const chaises = Array.from({ length: nb }, (_, i) => {
           if (d.rond) { const a = (i * 2 * Math.PI) / nb; return [Math.cos(a) * (w / 2 + 4.5), Math.sin(a) * (h / 2 + 4.5)]; }
           const haut = Math.ceil(nb / 2), dessus = i < haut, k = dessus ? i : i - haut, m = dessus ? haut : nb - haut;
@@ -64,7 +73,7 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
               {o.t === 'cordon' && [-w / 2, w / 2].map((x) => <circle key={x} cx={x} r="3" fill={d.couleur} />)}
               <rect className="prise" x={-Math.max(w, 16) / 2} y={-Math.max(h, 16) / 2} width={Math.max(w, 16)} height={Math.max(h, 16)} fill="transparent" />
             </g>
-            <text dy=".35em">{o.nom || (d.table || d.muet ? '' : d.nom)}</text>
+            <text dy=".35em" style={d.table ? undefined : { fontSize: taille, strokeWidth: taille / 4 }}>{nom}</text>
             {noms && o.groupe && <text dy="1.7em" className="gr">{o.groupe}</text>}
           </g>
         );

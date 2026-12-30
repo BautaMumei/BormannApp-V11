@@ -1,11 +1,13 @@
 // Plan de salle d'un événement : éditeur, puis envoi au client d'un plan terminé (lien en lecture seule, PDF ou image)
 import { useState } from 'react';
-import { lireLieu, plierPlan } from '../core/amenagement.js';
+import { ANCIEN, aConvertir, lireLieu, lirePlan, nettoyer, plierPlan } from '../core/amenagement.js';
 import PlanEditeur from '../ui/PlanEditeur.jsx';
 import Sheet from '../ui/Sheet.jsx';
 
 export default function Amenagement({ app, id, onClose }) {
-  const f = app.fiche(id), lieu = lireLieu(app.fiche('lieu'));
+  const f = app.fiche(id), lieu = lireLieu(app.fiche('place')), ancien = lireLieu(app.fiche('lieu'), ANCIEN);
+  // Les plans et modèles d'avant la correction des dimensions sont convertis à la lecture ; rien n'est réécrit sans un enregistrement
+  const [aRevoir] = useState(() => !!f.plan && aConvertir(nettoyer({ ref: 0, ...f.plan }), ancien));
   const [envoi, setEnvoi] = useState(null); // le plan tel qu'il est à l'écran
   const [groupes, setGroupes] = useState(false);
   const [occupe, setOccupe] = useState('');
@@ -16,10 +18,10 @@ export default function Amenagement({ app, id, onClose }) {
   const aDesGroupes = envoi?.plan.objets.some((o) => o.groupe);
   return (
     <>
-      <PlanEditeur venue={app.venue} lieu={lieu} titre={f.titre} date={f.date} pax={f.pax} depart={f.plan} modeles={app.liste('config')} onRetour={onClose} onExporter={setEnvoi}
+      <PlanEditeur venue={app.venue} lieu={lieu} titre={f.titre} date={f.date} pax={f.pax} depart={f.plan && lirePlan(f.plan, ancien, lieu)} converti={aRevoir} modeles={app.liste('config').map((c) => ({ ...c, plan: lirePlan(c.plan, ancien, lieu) }))} onRetour={onClose} onExporter={setEnvoi}
         onEnregistrer={(plan) => app.poser('evenement', id, { plan }, 'Plan de salle enregistré.')}
         onModele={(titre, plan) => app.poser('config', null, { titre, plan }, 'Configuration enregistrée comme modèle.')} onOterModele={(x) => app.effacer('config', x, 'Modèle supprimé.')}
-        onLieu={(k, p) => app.poser('reglages', 'lieu', { [k]: { ...app.fiche('lieu')?.[k], ...p } }, 'Espace réglé pour tous les événements.')} />
+        onLieu={(k, p) => app.poser('reglages', 'place', { [k]: { ...app.fiche('place')?.[k], ...p } }, 'Espace réglé pour tous les événements.')} />
       {envoi && (
         <Sheet title="Envoyer le plan au client" onClose={() => setEnvoi(null)}>
           <p>Le client voit le plan tel qu’il est maintenant. Il ne peut rien modifier.</p>

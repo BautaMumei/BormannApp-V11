@@ -11,7 +11,8 @@ import { agenda, aCommander, conflits, grilleMois, lundi } from '../src/core/act
 import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, totaliser } from '../src/core/finances.js';
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
-import { ABORDS, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
+import LZ from 'lz-string';
+import { ABORDS, ANCIEN, aConvertir, lirePlan, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
 import { CONDAMNEES, dates, materialiser, prevu, programme, reglagesSpectacle } from '../src/core/programme.js';
 import * as C from '../src/core/commerce.js';
 import * as P from '../src/core/personnel.js';
@@ -144,12 +145,35 @@ test('événement : pont, espaces choisis, plan reçu d’un client nettoyé', (
 test('plan du site : hall meublé, SAS, coursives, rien ne se chevauche', () => {
   const m = hallHabituel(LIEU);
   assert.ok(m.length > 20 && m.every((o) => espaceDe(o, LIEU) === 'hall'));
-  const petit = { ...LIEU, hall: { ...LIEU.hall, w: 34, h: 17 } };
-  assert.ok(Math.abs(hallHabituel(petit)[0].h - m[0].h * (17 / 34.5)) < 0.02, 'le mobilier suit la taille du hall');
-  const r = ['sas', 'hall', 'annexe', 'terrain1', 'terrain2'].map((k) => LIEU[k]).concat(ABORDS.batiments.map((b) => ({ ...b, x: b.x + b.w / 2, y: b.y + b.h / 2 })));
-  for (const a of r) for (const b of r) if (a !== b) assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 0.3 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 0.3, `${a.nom} et ${b.nom}`);
+  const petit = { ...LIEU, hall: { ...LIEU.hall, w: 20, h: 10 } };
+  assert.ok(Math.abs(hallHabituel(petit)[0].h - m[0].h * (10 / LIEU.hall.h)) < 0.02, 'le mobilier suit la taille du hall');
+  assert.ok(m.find((o) => o.nom === 'Grande roulotte').w < 7, 'une roulotte a une taille plausible');
+  // Aucun coin d'un espace ou d'un bâtiment n'entre dans un autre, orientation comprise ; tous sont hors du chapiteau
+  const coins = (e) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => { const q = ((e.r || 0) * Math.PI) / 180, x = (i * e.w) / 2, y = (j * e.h) / 2; return [e.x + x * Math.cos(q) - y * Math.sin(q), e.y + x * Math.sin(q) + y * Math.cos(q)]; });
+  const dans = ([x, y], e) => { const q = (-(e.r || 0) * Math.PI) / 180, dx = x - e.x, dy = y - e.y; return Math.abs(dx * Math.cos(q) - dy * Math.sin(q)) < e.w / 2 - 0.3 && Math.abs(dx * Math.sin(q) + dy * Math.cos(q)) < e.h / 2 - 0.3; };
+  const r = ['sas', 'hall', 'annexe', 'terrain1', 'terrain2'].map((k) => LIEU[k]).concat(ABORDS.batiments);
+  for (const a of r) { for (const b of r) if (a !== b) assert.ok(coins(a).every((c) => !dans(c, b)), `${a.nom} et ${b.nom}`); assert.ok(coins(a).every(([x, y]) => Math.hypot(x, y) > 15.9), a.nom); }
+  // Un point posé près d'un coin de l'annexe est bien reconnu malgré son orientation
+  assert.equal(espaceDe({ x: LIEU.annexe.x + 6.5, y: LIEU.annexe.y + 8 }, LIEU), 'annexe');
+  assert.equal(espaceDe({ x: LIEU.annexe.x - 4.5, y: LIEU.annexe.y + 9.5 }, LIEU), null);
   assert.equal(nettoyer({ objets: m }).objets.length, m.length);
   assert.equal(capacite(V, { ...planVide(), espaces: ['abords'] }).total, 0);
+});
+
+test('anciens plans : convertis aux vraies dimensions, une seule fois, sans perdre d’objet', () => {
+  const vieux = { espaces: ['chapiteau', 'hall', 'annexe'], zones: {}, objets: [...hallHabituel(ANCIEN), objet('ronde', 3, 2), objet('ronde', ANCIEN.hall.x, ANCIEN.hall.y, { groupe: 'A' }), objet('buffet', ANCIEN.annexe.x + 9, ANCIEN.annexe.y - 18), objet('traiteur', -19, 0)] };
+  assert.ok(aConvertir(nettoyer(vieux), ANCIEN));
+  const n = lirePlan(vieux, ANCIEN, LIEU), ou = n.objets.map((o) => espaceDe(o, LIEU));
+  assert.equal(n.objets.length, vieux.objets.length);
+  assert.deepEqual(ou, nettoyer(vieux).objets.map((o) => espaceDe(o, ANCIEN)));
+  const f = n.objets.slice(-4), neuf = hallHabituel(LIEU);
+  assert.deepEqual([f[0].x, f[0].y, f[1].w, f[2].w, f[2].r], [3, 2, 1.8, 4, 345.5], 'le chapiteau ne bouge pas, les vraies tailles restent');
+  assert.deepEqual(n.objets.slice(0, neuf.length).map((o) => [o.t, o.w, o.h]), neuf.map((o) => [o.t, o.w, o.h]));
+  assert.deepEqual(lirePlan(n, ANCIEN, LIEU), n);
+  assert.ok(!aConvertir(n, ANCIEN) && planVide().ref === 2);
+  // Un lien déjà envoyé à un client garde ses dimensions d'origine
+  const l = Object.fromEntries(['hall'].map((k) => [k, { x: 0.5, y: 52, w: 68, h: 34.5 }])), lien = LZ.compressToEncodedURIComponent(JSON.stringify([1, 'Fictif', '', 0, 6, 0, ['chapiteau', 'hall', 'abords'], {}, l, [['ronde', 0.5, 52, 1.8, 1.8, 0, 8, '', '']]])), d = deplierPlan(lien);
+  assert.deepEqual([d.lieu.hall.w, d.plan.espaces, capacite(V, d.plan, d.lieu).objets], [68, ['chapiteau', 'hall'], 8]);
 });
 
 test('commerce : TVA par taux, acompte, solde, avoir, jamais compté deux fois', () => {

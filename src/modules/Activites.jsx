@@ -5,7 +5,7 @@ import { plat } from '../core/activites.js';
 import { addReservations, plural, today } from '../core/seance.js';
 import { comparer } from '../core/moteur.js';
 import { getVenue } from '../core/venue.js';
-import { capacite, lireLieu, planVide } from '../core/amenagement.js';
+import { ANCIEN, capacite, lireLieu, lirePlan } from '../core/amenagement.js';
 import FicheVue from '../ui/FicheVue.jsx';
 import Amenagement from './Amenagement.jsx';
 
@@ -37,7 +37,7 @@ export default function Activites({ app, type }) {
               {f.tarif ? <span className={`pay ${f.paiement === 'Payé' ? 'avance' : 'non'}`}>{euro(f.tarif)}, {(f.paiement || 'À régler').toLowerCase()}</span> : null}
               {coches.length > 0 && <span className="hint">{coches.filter((c) => c.ok).length} sur {coches.length} cochés</span>}
             </div>
-            {def.plan && <div className="card-act"><button className="btn sm" onClick={() => setPlan(f.id)}>{f.plan ? `Plan de salle (${plural(capacite(app.venue, { ...planVide(), ...f.plan }, lireLieu(app.fiche('lieu'))).total, 'place')})` : 'Créer le plan de salle'}</button>{f.planClient && <span className="pay avance">Plan reçu du client</span>}</div>}
+            {def.plan && <div className="card-act"><button className="btn sm" onClick={() => setPlan(f.id)}>{f.plan ? `Plan de salle (${plural(capacite(app.venue, lirePlan(f.plan, lireLieu(app.fiche('lieu'), ANCIEN), lireLieu(app.fiche('place'))), lireLieu(app.fiche('place'))).total, 'place')})` : 'Créer le plan de salle'}</button>{f.planClient && <span className="pay avance">Plan reçu du client</span>}</div>}
           </li>
         );
       })}</ul>

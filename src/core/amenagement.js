@@ -47,24 +47,33 @@ export const OBJETS = {
 };
 let n = 0;
 export const objet = (t, x, y, extra = {}) => ({ id: `o${Date.now().toString(36)}${(n++).toString(36)}`, t, x, y, w: OBJETS[t].w, h: OBJETS[t].h, r: 0, places: OBJETS[t].places, nom: '', groupe: '', ...extra });
-// Espaces autour du chapiteau, en mètres depuis le centre de la piste (y vers la face).
-// Relevées sur le plan dessiné par le cirque (28 décembre 2026), avec le chapiteau de 32 m comme échelle.
-// Les places respectives sont justes ; les longueurs restent à mesurer, le dessin n'étant pas coté.
+// Espaces autour du chapiteau, en mètres depuis le centre de la piste (x vers la droite, y vers la face ; le nord est en haut).
+// r : orientation en degrés, dans le sens des aiguilles d'une montre. Relevés sur la photo aérienne de l'IGN du 22 août 2024,
+// calée sur le chapiteau de 32 m : environ 50 cm d'écart possible. Les coursives et le SAS, sous toile, restent à mesurer.
 export const LIEU = {
-  coursives: { nom: 'Coursives', largeur: 6 },
-  sas: { nom: 'SAS d’entrée', x: 0, y: 28.2, w: 12, h: 13 },
-  hall: { nom: 'Hall d’accueil', x: 0.5, y: 52, w: 68, h: 34.5 },
-  annexe: { nom: 'Structure annexe', x: -48, y: 21, w: 20, h: 39.5 },
-  terrain1: { nom: 'Petit terrain extérieur', x: 53.5, y: -22.5, w: 36, h: 10, dehors: true },
-  terrain2: { nom: 'Grand terrain extérieur', x: 56.5, y: 4.5, w: 28.5, h: 33, dehors: true },
+  coursives: { nom: 'Coursives', largeur: 3.5 },
+  sas: { nom: 'SAS d’entrée', x: 0.4, y: 17.75, w: 4, h: 3.5, r: 0 },
+  hall: { nom: 'Hall d’accueil', x: 0.5, y: 26.3, w: 27.5, h: 13.5, r: 0 },
+  annexe: { nom: 'Structure annexe', x: -31.9, y: 5.9, w: 10, h: 20, r: -14.5 },
+  terrain1: { nom: 'Petit terrain extérieur', x: 32.2, y: -2.1, w: 15, h: 10, r: 27, dehors: true },
+  terrain2: { nom: 'Grand terrain extérieur', x: 22, y: 11.6, w: 10.5, h: 15, r: 20, dehors: true },
 };
-// Repères du site : dessinés pour se situer, on n'y installe rien. Points du plan du cirque ramenés en mètres.
-const px = (x, y) => [+((x - 1012) / 14.4).toFixed(2), +((y - 402) / 14.4).toFixed(2)];
+// Tailles utilisées jusqu'au 30 décembre 2026, tirées d'un dessin sans échelle : elles servent seulement à convertir les anciens plans
+export const ANCIEN = {
+  coursives: { largeur: 6 }, sas: { x: 0, y: 28.2, w: 12, h: 13, r: 0 }, hall: { x: 0.5, y: 52, w: 68, h: 34.5, r: 0 }, annexe: { x: -48, y: 21, w: 20, h: 39.5, r: 0 },
+  terrain1: { x: 53.5, y: -22.5, w: 36, h: 10, r: 0 }, terrain2: { x: 56.5, y: 4.5, w: 28.5, h: 33, r: 0 },
+};
+// Repères du site : dessinés pour se situer, on n'y installe rien. Bureau, toilettes et module voisin : capture Google Maps plus récente.
 export const ABORDS = {
-  batiments: [['Toilettes', 1887, 718, 2052, 1061], ['Bureau', 1895, 1097, 2050, 1388], ['Écuries', 2066, 230, 2321, 1383]].map(([nom, a, b, c, d]) => { const [x, y] = px(a, b), [x1, y1] = px(c, d); return { nom, x, y, w: x1 - x, h: y1 - y }; }),
-  barrieres: [[1363, 432, 1600, 432], [1152, 701, 1271, 822, 1311, 844, 1407, 868, 1543, 918, 1590, 1019, 1593, 1284, 1553, 1372, 1493, 1433, 1366, 1458, 1096, 1462, 1096, 1560], [432, 1004, 410, 1038, 396, 1170, 398, 1281, 424, 1391, 493, 1464, 833, 1470, 833, 1560]].map((l) => l.reduce((o, v, i) => (i % 2 ? [...o, px(l[i - 1], v)] : o), [])),
-  secours: px(2200, 185),
+  batiments: [
+    { nom: 'Écurie', x: 28.6, y: 25, w: 10.5, h: 35, r: 20 }, { nom: 'Toilettes', x: 20.9, y: 25.7, w: 2.4, h: 8.3, r: 19 },
+    { nom: 'Module blanc', x: 18.6, y: 24.8, w: 1.8, h: 6.9, r: 19 }, { nom: 'Bureau', x: 18, y: 33.9, w: 2.3, h: 8, r: 20 },
+  ],
+  barrieres: [[[-19.2, 9.7], [-18.5, 29.7], [-15, 34.4], [-5.5, 39.4]], [[-9.9, 35.2], [8.8, 35.2]]],
+  secours: [36.5, 8],
 };
+const tourner = (x, y, r) => { const a = ((r || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return [x * c - y * s, x * s + y * c]; };
+const angle = (r) => Math.round((((r % 360) + 360) % 360) * 10) / 10;
 // Autour des coursives : cloisons, rideaux et accès, en degrés (0 = droite, 90 = face)
 export const COURSIVES = {
   cloisons: [225, 317], rideaux: [138, 103, 79, 40],
@@ -75,11 +84,12 @@ export const MATS = [[-0.265, -0.026], [0.225, -0.048]];
 
 export const ESPACES = { chapiteau: 'Chapiteau', ...Object.fromEntries(Object.entries(LIEU).map(([k, e]) => [k, e.nom])), abords: 'Repères du site' };
 const borne = (v, a, b, d) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(b, Math.max(a, +v)) : d);
-export const lireLieu = (d) => Object.fromEntries(Object.entries(LIEU).map(([k, e]) => { const x = d?.[k] || {}; return [k, k === 'coursives' ? { ...e, largeur: borne(x.largeur, 1, 10, e.largeur) } : { ...e, x: borne(x.x, -100, 100, e.x), y: borne(x.y, -100, 100, e.y), w: borne(x.w, 2, 80, e.w), h: borne(x.h, 2, 80, e.h) }]; }));
+export const lireLieu = (d, base = LIEU) => Object.fromEntries(Object.entries(base).map(([k, e]) => { const x = d?.[k] || {}; return [k, k === 'coursives' ? { ...e, largeur: borne(x.largeur, 1, 10, e.largeur) } : { ...e, x: borne(x.x, -100, 100, e.x), y: borne(x.y, -100, 100, e.y), w: borne(x.w, 2, 80, e.w), h: borne(x.h, 2, 80, e.h), r: borne(x.r, -180, 180, e.r) }]; }));
 export const espacesDe = (plan) => plan.espaces || ['chapiteau'];
+const dansEspace = (o, e) => { const [x, y] = tourner(o.x - e.x, o.y - e.y, -e.r); return Math.abs(x) <= e.w / 2 && Math.abs(y) <= e.h / 2; };
 // Dans quel espace se trouve un objet
 export function espaceDe(o, lieu) {
-  for (const k of Object.keys(LIEU)) if (k !== 'coursives' && Math.abs(o.x - lieu[k].x) <= lieu[k].w / 2 && Math.abs(o.y - lieu[k].y) <= lieu[k].h / 2) return k;
+  for (const k of Object.keys(LIEU)) if (k !== 'coursives' && dansEspace(o, lieu[k])) return k;
   const r = Math.hypot(o.x, o.y);
   return r <= 16 ? 'chapiteau' : r <= 16 + lieu.coursives.largeur ? 'coursives' : null;
 }
@@ -89,8 +99,8 @@ export function cadre(cles, lieu) {
   const u = metre(), b = [Infinity, Infinity, -Infinity, -Infinity];
   const inclure = (x0, y0, x1, y1) => { b[0] = Math.min(b[0], x0); b[1] = Math.min(b[1], y0); b[2] = Math.max(b[2], x1); b[3] = Math.max(b[3], y1); };
   for (const k of cles.length ? cles : ['chapiteau']) {
-    if (k === 'abords') inclure(-43, -17, 91, 81);
-    else if (k === 'chapiteau' || k === 'coursives') { const r = k === 'chapiteau' ? 16 : 19.5 + lieu.coursives.largeur; inclure(-r, -r, r, r); } else { const e = lieu[k]; inclure(e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2); }
+    if (k === 'abords') inclure(-40, -19.5, 43, 44);
+    else if (k === 'chapiteau' || k === 'coursives') { const r = k === 'chapiteau' ? 16 : 19.5 + lieu.coursives.largeur; inclure(-r, -r, r, r); } else { const e = lieu[k], c = Math.abs(tourner(1, 0, e.r)[0]), t = Math.abs(tourner(1, 0, e.r)[1]), w = (e.w * c + e.h * t) / 2, h = (e.w * t + e.h * c) / 2; inclure(e.x - w, e.y - h, e.x + w, e.y + h); }
   }
   const x = (b[0] - 1.2) * u, y = (b[1] - 1.2) * u, w = (b[2] - b[0] + 2.4) * u, h = (b[3] - b[1] + 2.4) * u;
   return { x, y, w, h };
@@ -124,15 +134,35 @@ export function hallHabituel(lieu) {
     boite('canape', 1450, 949, 1481, 1037), boite('canape', 1342, 1135, 1443, 1161), boite('bar', 1457, 1050, 1499, 1150, 'Bar'), boite('caisse', 1404, 1167, 1501, 1347), boite('roulotte', 555, 1271, 765, 1356, 'Grande roulotte'), boite('tapis', 892, 1322, 1054, 1375),
     ...[[1403, 998], [1370, 1040], [1414, 1078], [1371, 1096]].map(([x, y]) => boite('mange', x - 10, y - 10, x + 10, y + 10)),
     ...cordon([1317, 1028], [1289, 1090], [1302, 1148], [1321, 1175], [1395, 1176]), ...cordon([849, 1382], [852, 1303], [1278, 1307], [1282, 1382]),
-  ];
+  ].map((o) => { if (!lieu.hall.r) return o; const [x, y] = tourner(o.x - lieu.hall.x, o.y - lieu.hall.y, lieu.hall.r); return { ...o, x: +(lieu.hall.x + x).toFixed(2), y: +(lieu.hall.y + y).toFixed(2), r: angle(o.r + lieu.hall.r) }; });
 }
 export const LOGES_PONT = ['loge-6', 'loge-7'];
+// Un plan enregistré porte la référence des dimensions avec lesquelles il a été dessiné
+export const REF = 2;
+// Ancien plan dont des objets sont posés hors du chapiteau : leur place dépendait des mauvaises dimensions
+export const aConvertir = (plan, ancien) => plan.ref !== REF && plan.objets.some((o) => { const k = espaceDe(o, ancien); return k && k !== 'chapiteau'; });
+// Chaque objet garde sa place relative dans son espace, et sa taille réelle. Seul le mobilier habituel du hall, agrandi avec lui, reprend la bonne taille.
+export function convertir(plan, ancien, lieu) {
+  if (plan.ref === REF) return plan;
+  const avant = hallHabituel(ancien), apres = hallHabituel(lieu), pres = (a, b) => Math.abs(a - b) < 0.03;
+  return { ...plan, ref: REF, objets: plan.objets.map((o) => {
+    const k = espaceDe(o, ancien);
+    if (!k || k === 'chapiteau') return o;
+    if (k === 'coursives') { const r = Math.hypot(o.x, o.y), f = (16 + ((r - 16) * lieu.coursives.largeur) / ancien.coursives.largeur) / r; return { ...o, x: +(o.x * f).toFixed(2), y: +(o.y * f).toFixed(2) }; }
+    const a = ancien[k], n = lieu[k], [u, v] = tourner(o.x - a.x, o.y - a.y, -a.r), [x, y] = tourner((u / a.w) * n.w, (v / a.h) * n.h, n.r), i = k === 'hall' ? avant.findIndex((q) => q.t === o.t && pres(q.w, o.w) && pres(q.h, o.h)) : -1;
+    return { ...o, x: +(n.x + x).toFixed(2), y: +(n.y + y).toFixed(2), r: angle(o.r + n.r - a.r), ...(i >= 0 ? { w: apres[i].w, h: apres[i].h } : {}) };
+  }) };
+}
+// Plan enregistré, prêt à l'emploi. ancien : les réglages d'espaces d'avant la correction ; lieu : ceux d'aujourd'hui
+export const lirePlan = (brut, ancien, lieu) => convertir(nettoyer({ ...planVide(), ref: 0, ...brut }), ancien, lieu);
+// Orientation d'un objet ajouté dans un espace : parallèle à ses côtés
+export const orientation = (o, lieu) => { const k = espaceDe(o, lieu); return angle(lieu[k]?.r || 0); };
 // Ce plan peut venir d'un client : on ne garde que ce qu'on connaît, avec des valeurs plausibles
 export function nettoyer(p) {
   const x = p && typeof p === 'object' ? p : {}, txt = (s) => String(s ?? '').slice(0, 60);
   const zones = Object.fromEntries(Object.entries(x.zones || {}).slice(0, 80).filter(([k, v]) => /^[a-z0-9_-]{1,30}$/i.test(k) && (v === 'sieges' || v === 'tables' || v === 'retire' || (Array.isArray(v) && v.every((r) => RANGS_TABLE.includes(r))) || (v && typeof v === 'object' && listeRangs(v.t, RANGS_TABLE) && listeRangs(v.b, RANGS_GRADIN)))));
   const objets = (Array.isArray(x.objets) ? x.objets : []).slice(0, 600).filter((o) => o && Object.hasOwn(OBJETS, o.t)).map((o, i) => ({ id: /^[a-z0-9]{1,24}$/i.test(o.id) ? o.id : `c${i}`, t: o.t, x: borne(o.x, -150, 150, 0), y: borne(o.y, -150, 150, 0), w: borne(o.w, 0.1, 60, 1), h: borne(o.h, 0.1, 60, 1), r: borne(o.r, 0, 360, 0), places: Math.round(borne(o.places, 0, 40, 0)), nom: txt(o.nom), groupe: txt(o.groupe) }));
-  return { loge: Math.round(borne(x.loge, 0, 12, 6)), zones, objets, espaces: Array.isArray(x.espaces) ? x.espaces.filter((k) => Object.hasOwn(ESPACES, k)) : ['chapiteau'], pont: x.pont ? { largeur: borne(x.pont.largeur, 0.8, 4, 2) } : null };
+  return { ref: x.ref === REF ? REF : 0, loge: Math.round(borne(x.loge, 0, 12, 6)), zones, objets, espaces: Array.isArray(x.espaces) ? x.espaces.filter((k) => Object.hasOwn(ESPACES, k)) : ['chapiteau'], pont: x.pont ? { largeur: borne(x.pont.largeur, 0.8, 4, 2) } : null };
 }
 const listeRangs = (l, permis) => Array.isArray(l) && l.length <= 6 && l.every((r) => permis.includes(r));
 // Tout l'arrière est condamné pendant le spectacle ARBRE, et sans doute les suivants : gradins, loges 0 et balcons au-dessus
@@ -153,7 +183,7 @@ export function equiperBalcons(venue, plan, t, ids, oui, nom = '') {
   const tables = ids.map((id, i) => { const s = venue.sectors.find((x) => x.id === id), d = (s.a0 + s.a1) / 2, a = (d * Math.PI) / 180, r = echelle((s.r0 + s.r1) / 2) / metre(); return objet(t, +(Math.cos(a) * r).toFixed(2), +(Math.sin(a) * r).toFixed(2), { r: (((Math.round(d) + 90) % 180) + 180) % 180, nom: i === ids.length >> 1 ? nom : '' }); });
   return { ...plan, objets: [...objets, ...tables], zones: { ...plan.zones, ...Object.fromEntries(ids.map((id) => [id, 'retire'])) } };
 }
-export const planVide = () => ({ espaces: ['chapiteau'], pont: null, loge: 6, zones: Object.fromEntries(RETIRES.map((id) => [id, 'retire'])), objets: [] });
+export const planVide = () => ({ ref: REF, espaces: ['chapiteau'], pont: null, loge: 6, zones: Object.fromEntries(RETIRES.map((id) => [id, 'retire'])), objets: [] });
 // Ce que devient une loge ou un balcon
 export const ETATS_ZONE = { sieges: 'Sièges', tables: 'Tables', retire: 'Retiré' };
 // Un gradin a un état de plus : les tables restent, les chaises laissent place à des barres verticales
@@ -237,14 +267,16 @@ export const caler = (v) => Math.round(v * 4) / 4; // grille de 25 cm
 // Ni numéro d'événement, ni accès à la base. Les noms de groupes ne partent que si on le demande.
 const TYPES_OBJET = Object.keys(OBJETS), arr = (v) => Math.round(v * 100) / 100;
 export function plierPlan({ plan, lieu, titre, date, pax, groupes = false }) {
-  const l = Object.fromEntries(espacesDe(plan).filter((k) => LIEU[k]).map((k) => [k, k === 'coursives' ? { largeur: lieu[k].largeur } : { x: lieu[k].x, y: lieu[k].y, w: lieu[k].w, h: lieu[k].h }]));
+  const l = Object.fromEntries(espacesDe(plan).filter((k) => LIEU[k]).map((k) => [k, k === 'coursives' ? { largeur: lieu[k].largeur } : { x: lieu[k].x, y: lieu[k].y, w: lieu[k].w, h: lieu[k].h, r: lieu[k].r }]));
   const o = visibles(plan, lieu).map((x) => [x.t, arr(x.x), arr(x.y), arr(x.w), arr(x.h), x.r, x.places, x.nom, groupes ? x.groupe : '']);
-  return LZ.compressToEncodedURIComponent(JSON.stringify([1, titre || '', date || '', +pax || 0, plan.loge, plan.pont?.largeur || 0, espacesDe(plan), plan.zones, l, o]));
+  return LZ.compressToEncodedURIComponent(JSON.stringify([2, titre || '', date || '', +pax || 0, plan.loge, plan.pont?.largeur || 0, espacesDe(plan), plan.zones, l, o]));
 }
 export function deplierPlan(texte) {
   try {
     const [v, titre, date, pax, loge, pont, espaces, zones, l, o] = JSON.parse(LZ.decompressFromEncodedURIComponent(texte));
-    if (v !== 1) return null;
-    return { titre: String(titre).slice(0, 120), date: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', pax: +pax || 0, lieu: lireLieu(l), plan: nettoyer({ loge, pont: pont ? { largeur: pont } : null, espaces, zones, objets: o.filter((x) => TYPES_OBJET.includes(x[0])).map(([t, x, y, w, h, r, places, nom, groupe], i) => ({ id: `o${i}`, t, x, y, w, h, r, places, nom, groupe })) }) };
+    if (v !== 1 && v !== 2) return null;
+    // Un lien envoyé avant la correction garde ses propres dimensions ; les repères du site n'y correspondent plus
+    const base = v === 1 ? Object.fromEntries(Object.entries(LIEU).map(([k, e]) => [k, { ...e, ...ANCIEN[k] }])) : LIEU, la = v === 1 && Array.isArray(espaces) ? espaces.filter((k) => k !== 'abords') : espaces;
+    return { titre: String(titre).slice(0, 120), date: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', pax: +pax || 0, lieu: lireLieu(l, base), plan: nettoyer({ ref: REF, loge, pont: pont ? { largeur: pont } : null, espaces: la, zones, objets: o.filter((x) => TYPES_OBJET.includes(x[0])).map(([t, x, y, w, h, r, places, nom, groupe], i) => ({ id: `o${i}`, t, x, y, w, h, r, places, nom, groupe })) }) };
   } catch { return null; }
 }
