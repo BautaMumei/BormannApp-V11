@@ -1,19 +1,20 @@
 // Dessin du plan d'aménagement, à l'échelle réelle. Sert à l'éditeur, à la page du client et aux exports.
-import { ABORDS, BORD, COURSIVES, MATS, OBJETS, LOGES_PONT, echelle, espacesDe, etatDe, metre, rangsBarres, rangsTable, visibles } from '../core/amenagement.js';
+import { ABORDS, BORD, COURSIVES, MATS, OBJETS, LOGES_PONT, echelle as reduire, espacesDe, etatDe, metre, rangsBarres, rangsTable, visibles } from '../core/amenagement.js';
 
 const rad = (a) => (a * Math.PI) / 180;
 const pt = (r, a) => `${(Math.cos(rad(a)) * r).toFixed(2)} ${(Math.sin(rad(a)) * r).toFixed(2)}`;
-const secteur = (s) => { const p = echelle(s.r0), q = echelle(s.r1); return `M${pt(p, s.a0)}A${p} ${p} 0 0 1 ${pt(p, s.a1)}L${pt(q, s.a1)}A${q} ${q} 0 0 0 ${pt(q, s.a0)}Z`; };
+const secteur = (s, echelle) => { const p = echelle(s.r0), q = echelle(s.r1); return `M${pt(p, s.a0)}A${p} ${p} 0 0 1 ${pt(p, s.a1)}L${pt(q, s.a1)}A${q} ${q} 0 0 0 ${pt(q, s.a0)}Z`; };
 export const gradin = (s) => s.cat === 'face' || s.cat === 'cote';
 
 export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = true }) {
+  const echelle = (r) => reduire(r, lieu.coursives.largeur);
   const u = metre(), actifs = espacesDe(plan), chap = actifs.includes('chapiteau');
   const siege = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <circle key={q.id} cx={Math.cos(a) * r} cy={Math.sin(a) * r} r="2.6" className="am-siege" />; };
   // Une barre verticale vue de dessus, à intervalle régulier
   const barre = (q) => { const r = echelle(q.sector.radii[q.row - 1]), a = rad(q.a); return <rect key={q.id} x={Math.cos(a) * r - 1.5} y={Math.sin(a) * r - 1.5} width="3" height="3" className="am-barre" />; };
-  const bout = BORD + 3 + lieu.coursives.largeur * u, lettre = (e) => Math.max(6, Math.min(30, Math.min(e.w, e.h) * 1.4, (e.w * u) / (e.nom.length * 0.62)));
+  const bout = BORD, dos = BORD - lieu.coursives.largeur * u, lettre = (e) => Math.max(6, Math.min(30, Math.min(e.w, e.h) * 1.4, (e.w * u) / (e.nom.length * 0.62)));
   const rayon = (a, r0, r1, c) => <path key={`${c}${a}`} className={c} d={`M${pt(r0, a)}L${pt(r1, a)}`} />;
-  const rc = BORD + 3 + (lieu.coursives.largeur * u) / 2;
+  const rc = (bout + dos) / 2;
   const espaceDessine = (k) => {
     const e = lieu[k];
     return (
@@ -33,28 +34,28 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
       </g>}
       {actifs.filter((k) => !['chapiteau', 'coursives', 'abords', 'sas'].includes(k)).map(espaceDessine)}
       {actifs.includes('coursives') && <g data-espace="coursives" className={`am-espace coursives ${espace === 'coursives' ? 'sel' : ''}`}><circle r={rc} strokeWidth={lieu.coursives.largeur * u} />
-        <text transform={`translate(${-bout + 12} 0) rotate(-90)`} dy=".35em">Coursive gauche (traiteurs)</text><text transform={`translate(${bout - 12} 0) rotate(90)`} dy=".35em">Coursive droite (vestiaires)</text><text y={-rc} dy=".35em">Loges artistes</text>
-        {COURSIVES.cloisons.map((a) => rayon(a, BORD + 3, bout, 'am-cloison'))}{COURSIVES.rideaux.map((a) => rayon(a, BORD + 3, bout, 'am-rideau'))}
-        {COURSIVES.acces.map(([a, t]) => <g key={t}>{rayon(a - 4, bout, bout + 22, 'am-cloison')}{rayon(a + 4, bout, bout + 22, 'am-cloison')}<text x={Math.cos(rad(a)) * (bout + 34)} y={Math.sin(rad(a)) * (bout + 30)} dy=".35em" style={{ textAnchor: Math.abs(Math.cos(rad(a))) < 0.2 ? 'middle' : Math.cos(rad(a)) < 0 ? 'end' : 'start' }}>{t}</text></g>)}</g>}
+        <text transform={`translate(${-rc} 0) rotate(-90)`} dy=".35em">Coursive gauche (traiteurs)</text><text transform={`translate(${rc} 0) rotate(90)`} dy=".35em">Coursive droite (vestiaires)</text><text y={-rc} dy=".35em">Loges artistes</text>
+        {COURSIVES.cloisons.map((a) => rayon(a, dos, bout, 'am-cloison'))}{COURSIVES.rideaux.map((a) => rayon(a, dos, bout, 'am-rideau'))}
+        {COURSIVES.acces.map(([a, t, ...suite]) => <g key={t}>{rayon(a - 4.5, bout, bout + 18, 'am-cloison')}{rayon(a + 4.5, bout, bout + 18, 'am-cloison')}<text x={Math.cos(rad(a)) * (bout + 30)} y={Math.sin(rad(a)) * (bout + 28)} dy=".35em" style={{ textAnchor: Math.abs(Math.cos(rad(a))) < 0.2 ? 'middle' : Math.cos(rad(a)) < 0 ? 'end' : 'start' }}>{t}{suite.map((x) => <tspan key={x} x={Math.cos(rad(a)) * (bout + 30)} dy="1.15em">{x}</tspan>)}</text></g>)}</g>}
       {actifs.includes('sas') && espaceDessine('sas')}
       {chap && <>
-        <circle r={BORD + 3} className="am-toile" />
+        <circle r={BORD} className="am-toile" />
         <circle r="93" className="piste" />
-        <g className="regie"><rect x="-10" y="206" width="20" height="21" rx="2" /><text y="217" dy=".35em">Régie</text></g>
+        <g className="regie"><rect x="-10" y={echelle(304)} width="20" height={echelle(332) - echelle(304)} rx="2" /><text y={(echelle(304) + echelle(332)) / 2} dy=".35em">Régie</text></g>
         {venue.sectors.filter((s) => !(plan.pont && LOGES_PONT.includes(s.id))).map((s) => {
           const e = etatDe(plan.zones[s.id]), m = rad((s.a0 + s.a1) / 2), rm = echelle((s.r0 + s.r1) / 2), t = s.cat === 'balcon' ? [1] : rangsTable(plan.zones[s.id]), b = rangsBarres(plan.zones[s.id]);
           const cx = Math.cos(m) * rm, cy = Math.sin(m) * rm;
           return (
             <g key={s.id} data-zone={s.id} className={`am-zone ${e === 'barres' ? 'tables' : e} ${zone === s.id ? 'sel' : ''}`}>
-              <path d={secteur(s)} />
+              <path d={secteur(s, echelle)} />
               {e === 'sieges' && s.seats.map(siege)}
               {(e === 'tables' || e === 'barres') && s.cat !== 'loge' && s.rows.map((_, i) => { const r = echelle(s.radii[i]); return t.includes(i + 1) ? <path key={i} className="am-nappe" d={`M${pt(r, s.a0 + 1.5)}A${r} ${r} 0 0 1 ${pt(r, s.a1 - 1.5)}`} /> : b.includes(i + 1) ? s.seats.filter((q) => q.row === i + 1).map((q, k) => (k % 2 ? null : barre(q))) : s.seats.filter((q) => q.row === i + 1).map(siege); })}
               {e === 'tables' && s.cat === 'loge' && <><circle cx={cx} cy={cy} r="8" className="am-ronde" />{Array.from({ length: plan.loge }, (_, i) => <circle key={i} cx={cx + Math.cos((i * 2 * Math.PI) / plan.loge) * 11.5} cy={cy + Math.sin((i * 2 * Math.PI) / plan.loge) * 11.5} r="2.2" className="am-siege" />)}</>}
             </g>
           );
         })}
-        {plan.pont && <g data-pont="1" className="am-pont"><rect x={(-plan.pont.largeur * u) / 2} y="80" width={plan.pont.largeur * u} height="51" rx="2" />{[88, 96, 104, 112, 120].map((y) => <path key={y} d={`M${(-plan.pont.largeur * u) / 2 + 2} ${y}H${(plan.pont.largeur * u) / 2 - 2}`} />)}<text y="105" dy=".35em">Pont</text></g>}
-        {venue.sectors.filter(gradin).map((s) => { const m = rad((s.a0 + s.a1) / 2); return <text key={s.id} className="am-code" x={Math.cos(m) * 203} y={Math.sin(m) * 203} dy=".35em">{s.code}</text>; })}
+        {plan.pont && <g data-pont="1" className="am-pont"><rect x={(-plan.pont.largeur * u) / 2} y="80" width={plan.pont.largeur * u} height={echelle(140) - 80} rx="2" />{[88, 96, 104, 112].map((y) => <path key={y} d={`M${(-plan.pont.largeur * u) / 2 + 2} ${y}H${(plan.pont.largeur * u) / 2 - 2}`} />)}<text y="101" dy=".35em">Pont</text></g>}
+        {venue.sectors.filter(gradin).map((s) => { const m = rad((s.a0 + s.a1) / 2); return <text key={s.id} className="am-code" x={Math.cos(m) * echelle(298)} y={Math.sin(m) * echelle(298)} dy=".35em">{s.code}</text>; })}
       </>}
       {visibles(plan, lieu).sort((a, b) => !!OBJETS[b.t].zone - !!OBJETS[a.t].zone).map((o) => {
         const d = OBJETS[o.t], w = o.w * u, h = o.h * u, nb = d.table ? +o.places || 0 : 0;

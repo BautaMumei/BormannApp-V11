@@ -12,7 +12,7 @@ import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, t
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
 import LZ from 'lz-string';
-import { ABORDS, ANCIEN, aConvertir, lirePlan, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
+import { MAX_TRAITEURS, COURSIVES, ABORDS, ANCIEN, aConvertir, lirePlan, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
 import { CONDAMNEES, dates, materialiser, prevu, programme, reglagesSpectacle } from '../src/core/programme.js';
 import * as C from '../src/core/commerce.js';
 import * as P from '../src/core/personnel.js';
@@ -76,7 +76,12 @@ test('aménagement : capacités et numérotation', () => {
   assert.deepEqual(z([5]), { couverts: 12, sieges: 10 + 12 + 12 + 10 }, 'tables au rang E seulement');
   assert.deepEqual(z([1]), { couverts: 12, sieges: 12 + 10 + 10 + 12 });
   assert.deepEqual(z('sieges'), { couverts: 0, sieges: 66 });
-  assert.ok(Math.abs(echelle(333) / metre() - 16) < 0.05, 'chapiteau de 32 m');
+  assert.ok(Math.abs(echelle(333) / metre() - 14) < 0.01 && Math.abs(echelle(333, 3) / metre() - 13) < 0.01, 'balcons, puis coursives, puis toile à 16 m');
+  assert.equal(Math.round(echelle(93, 3) / metre() * 10), 65, 'la piste garde ses 13 m');
+  // Coursives, rideaux et passages : même chose à gauche et à droite, sous la toile
+  assert.deepEqual([espaceDe({ x: -15, y: 0 }, LIEU), espaceDe({ x: -16.2, y: 0 }, LIEU), espaceDe({ x: 0.4, y: 17 }, LIEU)], ['coursives', null, 'sas']);
+  const miroir = (l) => l.map((a) => (540 - a) % 360).sort((x, y) => x - y), tri = (l) => [...l].sort((x, y) => x - y);
+  for (const l of [COURSIVES.rideaux, COURSIVES.cloisons, COURSIVES.acces.map(([a]) => a)]) assert.deepEqual(miroir(l), tri(l));
   const p = numeroter({ ...planVide(), objets: [objet('ronde', 0, 2), objet('bar', 0, 0), objet('rect', 0, -2)] });
   assert.deepEqual(p.objets.map((o) => o.nom), ['Table 2', '', 'Table 1']);
   assert.equal(new Set(p.objets.map((o) => o.id)).size, 3);
@@ -165,12 +170,15 @@ test('anciens plans : convertis aux vraies dimensions, une seule fois, sans perd
   assert.ok(aConvertir(nettoyer(vieux), ANCIEN));
   const n = lirePlan(vieux, ANCIEN, LIEU), ou = n.objets.map((o) => espaceDe(o, LIEU));
   assert.equal(n.objets.length, vieux.objets.length);
-  assert.deepEqual(ou, nettoyer(vieux).objets.map((o) => espaceDe(o, ANCIEN)));
+  assert.deepEqual(ou, [...hallHabituel(ANCIEN).map(() => 'hall'), 'chapiteau', 'hall', 'annexe', 'coursives']);
   const f = n.objets.slice(-4), neuf = hallHabituel(LIEU);
   assert.deepEqual([f[0].x, f[0].y, f[1].w, f[2].w, f[2].r], [3, 2, 1.8, 4, 345.5], 'le chapiteau ne bouge pas, les vraies tailles restent');
   assert.deepEqual(n.objets.slice(0, neuf.length).map((o) => [o.t, o.w, o.h]), neuf.map((o) => [o.t, o.w, o.h]));
   assert.deepEqual(lirePlan(n, ANCIEN, LIEU), n);
-  assert.ok(!aConvertir(n, ANCIEN) && planVide().ref === 2);
+  assert.ok(!aConvertir(n, ANCIEN) && planVide().ref === 3);
+  // Plan de la version 11.4, coursives autour de la toile : table traiteur et table DJ ramenées dessous
+  const v2 = lirePlan({ ref: 2, espaces: ['chapiteau', 'coursives'], zones: {}, objets: [objet('traiteur', -17.75, 0), objet('dj', 15.17, 0), objet('ronde', LIEU.hall.x, LIEU.hall.y)] }, ANCIEN, LIEU);
+  assert.deepEqual([v2.objets[0].x, espaceDe(v2.objets[1], LIEU), v2.objets[2].y, v2.ref], [-15, 'chapiteau', LIEU.hall.y, 3]);
   // Un lien déjà envoyé à un client garde ses dimensions d'origine
   const l = Object.fromEntries(['hall'].map((k) => [k, { x: 0.5, y: 52, w: 68, h: 34.5 }])), lien = LZ.compressToEncodedURIComponent(JSON.stringify([1, 'Fictif', '', 0, 6, 0, ['chapiteau', 'hall', 'abords'], {}, l, [['ronde', 0.5, 52, 1.8, 1.8, 0, 8, '', '']]])), d = deplierPlan(lien);
   assert.deepEqual([d.lieu.hall.w, d.plan.espaces, capacite(V, d.plan, d.lieu).objets], [68, ['chapiteau', 'hall'], 8]);
@@ -455,9 +463,10 @@ test('plan : tables gardées, chaises remplacées par des barres, rang par rang'
 
 test('coursives : nombre de tables traiteurs, celles déplacées restent, une table au vestiaire', () => {
   let p = reglerTraiteurs({ ...planVide(), espaces: ['chapiteau', 'coursives'] }, LIEU, 9);
+  assert.equal(MAX_TRAITEURS, 8);
   const t = traiteurs(p, LIEU);
-  assert.equal(t.length, 9);
-  assert.ok(t.every((o) => t.every((q) => o === q || Math.hypot(o.x - q.x, o.y - q.y) > 2.2)), 'aucune ne se chevauche');
+  assert.equal(t.length, 8);
+  assert.ok(t.every((o) => t.every((q) => o === q || Math.hypot(o.x - q.x, o.y - q.y) > 2.1)), 'aucune ne se chevauche');
   p = reglerTraiteurs(p, LIEU, 2); p.objets[0].y += 1; const ici = { ...p.objets[0] };
   p = reglerTraiteurs(p, LIEU, 5);
   assert.deepEqual([traiteurs(p, LIEU).length, p.objets[0]], [5, ici]);

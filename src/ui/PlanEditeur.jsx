@@ -88,7 +88,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
   const ajouter = (t) => {
     let x = caler((vue.x + vue.w / 2) / u), y = caler((vue.y + vue.h / 2) / u);
     const ou = espaceDe({ x, y }, lieu);
-    if (ou ? !actifs.includes(ou) : actifs.length) { const k = actifs.find((q) => q !== 'abords') || 'chapiteau'; [x, y] = k === 'chapiteau' ? [0, 0] : k === 'coursives' ? [-17.5, 0] : [lieu[k].x, lieu[k].y]; }
+    if (ou ? !actifs.includes(ou) : actifs.length) { const k = actifs.find((q) => q !== 'abords') || 'chapiteau'; [x, y] = k === 'chapiteau' ? [0, 0] : k === 'coursives' ? [caler(lieu.coursives.largeur / 2 - 16), 0] : [lieu[k].x, lieu[k].y]; }
     const n = objet(t, x, y, { r: orientation({ x, y }, lieu) }); changer({ ...plan, objets: [...plan.objets, n] }); choisir(n.id); setSheet(null);
   };
   const basculer = (k) => {
@@ -174,7 +174,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
               <h3>{ESPACES[espace]}</h3>
               {espace === 'coursives' && reglagesCoursives}
               {espace === 'hall' && <><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall'), ...hallHabituel(lieu)] })}>Remettre le mobilier habituel</button><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall') })}>Vider le hall</button></>}
-              {onLieu && <><p className="hint">Mesuré sur une photo aérienne, à 50 cm près. Corrigez ici après un relevé sur place. Position en mètres depuis le centre de la piste. Ce réglage vaut pour tous les événements.</p>
+              {onLieu && <><p className="hint">{espace === 'coursives' ? 'Largeur entre le dos des balcons et la toile, à mesurer sur place : 2 m est une estimation.' : 'Mesuré sur une photo aérienne, à 50 cm près. Corrigez ici après un relevé sur place. Position en mètres depuis le centre de la piste.'} Ce réglage vaut pour tous les événements.</p>
                 <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', 'Longueur'], ['h', 'Largeur'], ['x', 'Vers la droite'], ['y', 'Vers la face'], ['r', 'Orientation']]).map(([k, t]) => <label key={k} className="f">{t} ({k === 'r' ? 'degrés' : 'm'})<input type="number" step="0.1" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
               <button className="btn wide-btn" onClick={() => basculer(espace)}>Ne pas utiliser cet espace</button>
             </>
@@ -185,8 +185,8 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
               {actifs.includes('chapiteau') && <label className="check"><input type="checkbox" checked={!!plan.pont} onChange={(e) => changer({ ...plan, pont: e.target.checked ? { largeur: 2 } : null })} />Pont vers la piste, à la place des loges 6 et 7</label>}
               {actifs.includes('chapiteau') && <>
                 <label className="check"><input type="checkbox" checked={balconsOuverts(plan)} onChange={(e) => changer(ouvrirBalcons(plan, e.target.checked))} />Balcons ouverts au public, sauf à l’arrière</label>
-                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'dj').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'dj', BALCON_DJ, e.target.checked))} />Table DJ sur le balcon 1G, près de la régie</label>
-                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'av').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'av', BALCONS_AV, e.target.checked, 'Audiovisuel'))} />Audiovisuel sur les balcons 1D, 2D et 3D</label>
+                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'dj').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'dj', BALCON_DJ, e.target.checked, '', lieu.coursives.largeur))} />Table DJ sur le balcon 1G, près de la régie</label>
+                <label className="check"><input type="checkbox" checked={surBalcon(plan, 'av').length > 0} onChange={(e) => changer(equiperBalcons(venue, plan, 'av', BALCONS_AV, e.target.checked, 'Audiovisuel', lieu.coursives.largeur))} />Audiovisuel sur les balcons 1D, 2D et 3D</label>
               </>}
               {plan.pont && <label className="f">Largeur du pont (m)<input type="number" min="0.8" max="4" step="0.1" value={plan.pont.largeur} onChange={(e) => changer({ ...plan, pont: { largeur: Math.min(4, Math.max(0.8, +e.target.value || 2)) } })} /></label>}
               {actifs.includes('coursives') && reglagesCoursives}
@@ -194,7 +194,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
               <button className="btn wide-btn" onClick={() => changer(numeroter(plan))}>Numéroter les tables</button>
               {onModele && <button className="btn wide-btn" onClick={async () => { const nom = await demander('Nom de cette configuration ?', titre); if (nom?.trim()) onModele(nom.trim(), plan); }}>Garder comme modèle</button>}
               <div className="champs"><label className="f">Personnes par loge<input type="number" min="0" max="12" value={plan.loge} onChange={(e) => changer({ ...plan, loge: Math.min(12, Math.max(0, Math.floor(+e.target.value) || 0)) })} /></label></div>
-              <p className="hint">Piste de 13 m et chapiteau de 32 m à l’échelle. Les espaces autour sont mesurés sur une photo aérienne, à 50 cm près ; les coursives et le SAS restent à mesurer sur place. Ce plan ne remplace pas la validation de sécurité de l’événement.</p>
+              <p className="hint">Piste de 13 m et chapiteau de 32 m à l’échelle. Les espaces autour sont mesurés sur une photo aérienne, à 50 cm près ; la largeur des coursives et la profondeur des gradins restent à mesurer sur place. Ce plan ne remplace pas la validation de sécurité de l’événement.</p>
             </>
           )}
           {!lecture && (o || z || espace) && <button className="btn wide-btn" onClick={() => choisir()}>Terminé</button>}
