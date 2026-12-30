@@ -63,11 +63,12 @@ export const ANCIEN = {
   coursives: { largeur: 6 }, sas: { x: 0, y: 28.2, w: 12, h: 13, r: 0 }, hall: { x: 0.5, y: 52, w: 68, h: 34.5, r: 0 }, annexe: { x: -48, y: 21, w: 20, h: 39.5, r: 0 },
   terrain1: { x: 53.5, y: -22.5, w: 36, h: 10, r: 0 }, terrain2: { x: 56.5, y: 4.5, w: 28.5, h: 33, r: 0 },
 };
-// Repères du site : dessinés pour se situer, on n'y installe rien. Bureau, toilettes et module voisin : capture Google Maps plus récente.
+// Repères du site : dessinés pour se situer, on n'y installe rien. Bureau, toilettes et auvent : capture Google Maps plus récente.
+// L'auvent abrite le public qui attend devant les toilettes : on passe dessous.
 export const ABORDS = {
   batiments: [
     { nom: 'Écurie', x: 28.6, y: 25, w: 10.5, h: 35, r: 20 }, { nom: 'Toilettes', x: 20.9, y: 25.7, w: 2.4, h: 8.3, r: 19 },
-    { nom: 'Module blanc', x: 18.6, y: 24.8, w: 1.8, h: 6.9, r: 19 }, { nom: 'Bureau', x: 18, y: 33.9, w: 2.3, h: 8, r: 20 },
+    { nom: 'Auvent', x: 18.7, y: 24.9, w: 1.9, h: 6.9, r: 19, auvent: true }, { nom: 'Bureau', x: 18, y: 33.9, w: 2.3, h: 8, r: 20 },
   ],
   barrieres: [[[-19.2, 9.7], [-18.5, 29.7], [-15, 34.4], [-5.5, 39.4]], [[-9.9, 35.2], [8.8, 35.2]]],
   secours: [36.5, 8],

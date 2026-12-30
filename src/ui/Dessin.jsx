@@ -27,7 +27,7 @@ export default function Dessin({ venue, plan, lieu, sel, zone, espace, noms = tr
   return (
     <>
       {actifs.includes('abords') && <g className="am-abords">
-        {ABORDS.batiments.map((b) => <g key={b.nom} transform={`translate(${b.x * u} ${b.y * u}) rotate(${b.r})`}><rect x={(-b.w / 2) * u} y={(-b.h / 2) * u} width={b.w * u} height={b.h * u} rx="3" /><text style={{ fontSize: Math.min(24, b.w * 6.5) }} transform="rotate(-90)" dy=".35em">{b.nom}</text></g>)}
+        {ABORDS.batiments.map((b) => <g key={b.nom} className={b.auvent ? 'am-auvent' : undefined} transform={`translate(${b.x * u} ${b.y * u}) rotate(${b.r})`}><rect x={(-b.w / 2) * u} y={(-b.h / 2) * u} width={b.w * u} height={b.h * u} rx="3" /><text style={{ fontSize: Math.min(24, b.w * 6.5) }} transform="rotate(-90)" dy=".35em">{b.nom}</text></g>)}
         {ABORDS.barrieres.map((l, i) => <path key={i} d={`M${l.map(([x, y]) => `${x * u} ${y * u}`).join('L')}`} />)}
         <text fontSize="16" x={ABORDS.secours[0] * u} y={ABORDS.secours[1] * u}>Sortie de secours</text>
       </g>}
