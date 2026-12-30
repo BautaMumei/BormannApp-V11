@@ -6,6 +6,7 @@ import { CATS, CAT_KEYS, RANGS } from '../core/venue.js';
 import { plural } from '../core/seance.js';
 import Dessin, { gradin } from './Dessin.jsx';
 import Sheet from './Sheet.jsx';
+import { useVue } from './vue.js';
 
 export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, converti, lecture, modeles = [], onEnregistrer, onRetour, onModele, onOterModele, onLieu, onExporter }) {
   const [plan, setPlan] = useState(() => (depart ? nettoyer({ ...planVide(), ...depart }) : planVide()));
@@ -15,21 +16,13 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
   const [sheet, setSheet] = useState(null);
   const [sale, setSale] = useState((!depart || !!converti) && !lecture);
   const actifs = espacesDe(plan);
-  const [vue, setVue] = useState(() => cadre(actifs, lieu));
   const passe = useRef([]), svg = useRef(null), geste = useRef(null), doigts = useRef(new Map());
+  const { vue, setVue, point, zoomer, deplacer } = useVue(svg, cadre(actifs, lieu));
   const u = metre(), cap = capacite(venue, plan, lieu), o = plan.objets.find((x) => x.id === sel), tout = cadre(actifs, lieu);
   const changer = (p, garder = true) => { if (garder) passe.current = [...passe.current.slice(-40), plan]; setPlan(p); setSale(true); };
   const majObjet = (patch) => changer({ ...plan, objets: plan.objets.map((x) => (x.id === sel ? { ...x, ...patch } : x)) });
   const choisir = (s = null, z = null, e = null) => { setSel(s); setZone(z); setEspace(e); };
   const retour = () => { const p = passe.current.pop(); if (p) { setPlan(p); setSale(true); choisir(); } };
-  const point = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current.getScreenCTM().inverse());
-  const zoomer = (k, c) => setVue((v) => {
-    const max = Math.max(tout.w, tout.h) * 1.15, w = Math.min(Math.max(v.w * k, 90), max * (v.w >= v.h ? 1 : v.w / v.h)), f = w / v.w;
-    if (k > 1 && v.w * k >= tout.w && v.h * k >= tout.h) return tout;
-    const p = c || { x: v.x + v.w / 2, y: v.y + v.h / 2 };
-    return { x: p.x - (p.x - v.x) * f, y: p.y - (p.y - v.y) * f, w, h: v.h * f };
-  });
-  useEffect(() => { const el = svg.current, r = (e) => { e.preventDefault(); zoomer(Math.exp(e.deltaY * 0.0015), point(e)); }; el.addEventListener('wheel', r, { passive: false }); return () => el.removeEventListener('wheel', r); });
 
   const bas = (e) => {
     if (e.button) return;
@@ -57,7 +50,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
       const x = caler(g.objet.x + (p.x - g.p.x) / u), y = caler(g.objet.y + (p.y - g.p.y) / u);
       const autre = (k, v) => plan.objets.find((q) => q.id !== g.objet.id && Math.abs(q[k] - v) < 0.26)?.[k] ?? v; // s'aligne sur un voisin
       setPlan((q) => ({ ...q, objets: q.objets.map((t) => (t.id === g.objet.id ? { ...t, x: autre('x', x), y: autre('y', y) } : t)) }));
-    } else setVue((v) => ({ ...v, x: Math.min(tout.x + tout.w - 40, Math.max(tout.x - v.w + 40, v.x + g.p.x - p.x)), y: Math.min(tout.y + tout.h - 40, Math.max(tout.y - v.h + 40, v.y + g.p.y - p.y)) }));
+    } else deplacer(g.p, p);
   };
   const haut = (e) => {
     const g = geste.current;
@@ -175,7 +168,7 @@ export default function PlanEditeur({ venue, lieu, titre, date, pax, depart, con
               {espace === 'coursives' && reglagesCoursives}
               {espace === 'hall' && <><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: [...plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall'), ...hallHabituel(lieu)] })}>Remettre le mobilier habituel</button><button className="btn wide-btn" onClick={() => changer({ ...plan, objets: plan.objets.filter((x) => espaceDe(x, lieu) !== 'hall') })}>Vider le hall</button></>}
               {onLieu && <><p className="hint">{espace === 'coursives' ? 'Largeur entre le dos des balcons et la toile, à mesurer sur place : 2 m est une estimation.' : 'Mesuré sur une photo aérienne, à 50 cm près. Corrigez ici après un relevé sur place. Position en mètres depuis le centre de la piste.'} Ce réglage vaut pour tous les événements.</p>
-                <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', 'Longueur'], ['h', 'Largeur'], ['x', 'Vers la droite'], ['y', 'Vers la face'], ['r', 'Orientation']]).map(([k, t]) => <label key={k} className="f">{t} ({k === 'r' ? 'degrés' : 'm'})<input type="number" step="0.1" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
+                <div className="champs" key={espace + JSON.stringify(lieu[espace])}>{(espace === 'coursives' ? [['largeur', 'Largeur']] : [['w', lieu[espace].w >= lieu[espace].h ? 'Longueur' : 'Largeur'], ['h', lieu[espace].w >= lieu[espace].h ? 'Largeur' : 'Longueur'], ['x', 'Vers la droite'], ['y', 'Vers la face'], ['r', 'Orientation']]).map(([k, t]) => <label key={k} className="f">{t} ({k === 'r' ? 'degrés' : 'm'})<input type="number" step="0.1" defaultValue={lieu[espace][k]} onBlur={(e) => { const v = +e.target.value; if (Number.isFinite(v) && v !== lieu[espace][k]) onLieu(espace, { [k]: v }); }} /></label>)}</div></>}
               <button className="btn wide-btn" onClick={() => basculer(espace)}>Ne pas utiliser cet espace</button>
             </>
           ) : (

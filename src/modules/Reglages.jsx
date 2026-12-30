@@ -14,7 +14,7 @@ import { SOURCES } from '../core/seance.js';
 import { CATS, CAT_KEYS } from '../core/venue.js';
 import { VENDEURS, normaliser, numeroDe } from '../core/nomenclature.js';
 
-const NOM = { seance: 'Séance', reservation: 'Réservation', course: 'Course', message: 'Message', config: 'Modèle de plan', reglages: 'Réglages', atelier: 'Atelier', anniversaire: 'Anniversaire', evenement: 'Événement', silvanout: 'Prestation', rdv: 'Rendez-vous', article: 'Article', animal: 'Animal', soin: 'Soin', vente: 'Vente', annonce: 'Annonce', controle: 'Contrôle' };
+const NOM = { seance: 'Séance', reservation: 'Réservation', course: 'Course', message: 'Message', config: 'Modèle de plan', trace: 'Mesure du plan', reglages: 'Réglages', atelier: 'Atelier', anniversaire: 'Anniversaire', evenement: 'Événement', silvanout: 'Prestation', rdv: 'Rendez-vous', article: 'Article', animal: 'Animal', soin: 'Soin', vente: 'Vente', annonce: 'Annonce', controle: 'Contrôle' };
 export default function Reglages({ app }) {
   const file = useRef(null), sp = reglagesSpectacle(app.etat);
   const [theme, setTheme] = useState(themeChoisi);

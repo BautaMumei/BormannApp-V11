@@ -6,6 +6,7 @@ import { TYPES, euro, jourTexte } from '../core/types.js';
 import { plat } from '../core/activites.js';
 import { dateLabel, plural, today } from '../core/seance.js';
 import { entretiens, pannes, prochain } from '../core/technique.js';
+import PlanTechnique from '../ui/PlanTechnique.jsx';
 import FicheVue, { Detail } from '../ui/FicheVue.jsx';
 
 const adresse = (id) => `${location.origin}${location.pathname}#/technique?e=${id}`;
@@ -37,10 +38,12 @@ export default function Technique({ app }) {
       </div></div>
     );
   }
+  const onglets = <div className="seg defile">{[['plan', 'Plan de la place'], ['materiel', 'Matériel'], ['pannes', `Pannes${ouvertes.length ? ` (${ouvertes.length})` : ''}`], ['entretien', 'Entretien'], ['listes', 'Listes de contrôle']].map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>;
+  if (tab === 'plan') return <PlanTechnique app={app} onglets={<><h1>Technique</h1>{onglets}</>} />;
   return (
     <div className="scroll"><div className="narrow">
       <div className="h-row"><h1>Technique</h1><div className="row">{tab === 'materiel' && <><button className="btn gold" onClick={() => setSheet({ type: 'equipement' })}>Ajouter un équipement</button>{l.length > 0 && <button className="btn" onClick={() => app.imprimer('Étiquettes du matériel', <div className="etiquettes">{l.map((x) => <div key={x.id}><Qr id={x.id} /><b>{x.titre}</b><small>{x.serie}</small></div>)}</div>)}>Étiquettes QR</button>}</>}{tab === 'listes' && <button className="btn gold" onClick={() => setSheet({ type: 'modelecheck' })}>Ajouter une liste</button>}</div></div>
-      <div className="seg defile">{[['materiel', 'Matériel'], ['pannes', `Pannes${ouvertes.length ? ` (${ouvertes.length})` : ''}`], ['entretien', 'Entretien'], ['listes', 'Listes de contrôle']].map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
+      {onglets}
       {tab === 'materiel' && <>
         <div className="filtres"><input type="search" placeholder="Chercher" aria-label="Chercher" value={q} onChange={(x) => setQ(x.target.value)} /><select aria-label="Catégorie" value={cat} onChange={(x) => setCat(x.target.value)}><option value="">Toutes les catégories</option>{[...new Set(parc.map((x) => x.categorie))].map((c) => <option key={c}>{c}</option>)}</select></div>
         {!parc.length && <p className="hint">Son, lumière, chauffage, groupe électrogène… Une fiche par appareil, avec sa notice, ses pannes et ses entretiens.</p>}

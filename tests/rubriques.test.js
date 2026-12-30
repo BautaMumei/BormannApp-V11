@@ -4,6 +4,7 @@ import { getVenue } from '../src/core/venue.js';
 import * as S from '../src/core/seance.js';
 import * as K from '../src/core/contingent.js';
 import * as B from '../src/core/billetterie.js';
+import * as M from '../src/core/mesures.js';
 import * as R from '../src/core/raccourcis.js';
 import { parseList } from '../src/core/parse.js';
 import { cleanSeance } from '../src/core/stockage.js';
@@ -12,7 +13,7 @@ import { estimer, frequentation, lireTarifs, montantDe, mouvements, semaineDe, t
 import { classer, indicePrix } from '../src/core/nomenclature.js';
 import { enLignes, importer, interpreter, masquer, rapprocher } from '../src/core/importpdf.js';
 import LZ from 'lz-string';
-import { MAX_TRAITEURS, COURSIVES, ABORDS, ANCIEN, aConvertir, lirePlan, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
+import { lirePlace, MAX_TRAITEURS, COURSIVES, ABORDS, ANCIEN, aConvertir, lirePlan, LIEU, hallHabituel, cadre, espaceDe, nettoyer, MODELES, capacite, detailZone, echelle, metre, numeroter, objet, planVide, RETIRES, deplierPlan, plierPlan, poserRang, etatDe, reglerTraiteurs, balconsOuverts, ouvrirBalcons, equiperBalcons, surBalcon, choixRapide, etatChoisi, BALCONS_AV, BALCON_DJ, resumeSalle, tableVestiaire, traiteurs } from '../src/core/amenagement.js';
 import { CONDAMNEES, dates, materialiser, prevu, programme, reglagesSpectacle } from '../src/core/programme.js';
 import * as C from '../src/core/commerce.js';
 import * as P from '../src/core/personnel.js';
@@ -175,13 +176,40 @@ test('anciens plans : convertis aux vraies dimensions, une seule fois, sans perd
   assert.deepEqual([f[0].x, f[0].y, f[1].w, f[2].w, f[2].r], [3, 2, 1.8, 4, 345.5], 'le chapiteau ne bouge pas, les vraies tailles restent');
   assert.deepEqual(n.objets.slice(0, neuf.length).map((o) => [o.t, o.w, o.h]), neuf.map((o) => [o.t, o.w, o.h]));
   assert.deepEqual(lirePlan(n, ANCIEN, LIEU), n);
-  assert.ok(!aConvertir(n, ANCIEN) && planVide().ref === 3);
+  assert.ok(!aConvertir(n, ANCIEN) && planVide().ref === 4);
   // Plan de la version 11.4, coursives autour de la toile : table traiteur et table DJ ramenées dessous
-  const v2 = lirePlan({ ref: 2, espaces: ['chapiteau', 'coursives'], zones: {}, objets: [objet('traiteur', -17.75, 0), objet('dj', 15.17, 0), objet('ronde', LIEU.hall.x, LIEU.hall.y)] }, ANCIEN, LIEU);
-  assert.deepEqual([v2.objets[0].x, espaceDe(v2.objets[1], LIEU), v2.objets[2].y, v2.ref], [-15, 'chapiteau', LIEU.hall.y, 3]);
+  const v2 = lirePlan({ ref: 2, espaces: ['chapiteau', 'coursives'], zones: {}, objets: [objet('traiteur', -17.75, 0), objet('dj', 15.17, 0), objet('ronde', LIEU.hall.x + 0.5, LIEU.hall.y)] }, ANCIEN, LIEU);
+  assert.deepEqual([v2.objets[0].x, espaceDe(v2.objets[1], LIEU), v2.objets[2].x, v2.ref], [-15, 'chapiteau', LIEU.hall.x, 4]);
   // Un lien déjà envoyé à un client garde ses dimensions d'origine
   const l = Object.fromEntries(['hall'].map((k) => [k, { x: 0.5, y: 52, w: 68, h: 34.5 }])), lien = LZ.compressToEncodedURIComponent(JSON.stringify([1, 'Fictif', '', 0, 6, 0, ['chapiteau', 'hall', 'abords'], {}, l, [['ronde', 0.5, 52, 1.8, 1.8, 0, 8, '', '']]])), d = deplierPlan(lien);
   assert.deepEqual([d.lieu.hall.w, d.plan.espaces, capacite(V, d.plan, d.lieu).objets], [68, ['chapiteau', 'hall'], 8]);
+});
+
+test('plan technique : mesures, câbles, accrochage, précision honnête', () => {
+  const c = [[0, 0], [3, 4], [3, 10]];
+  assert.deepEqual([M.longueur(c), M.directe([[0, 0], [9, 9], [3, 4]]), M.aire([[0, 0], [4, 0], [4, 3], [0, 3]]), M.longueur([[0, 0], [4, 0], [4, 3], [0, 3]], true), M.segments(c)], [11, 5, 12, 14, [5, 6]]);
+  assert.deepEqual([M.angle([[1, 0], [0, 0], [0, 5]]), Math.round(M.angle([[1, 0.01], [0, 0], [1, -0.01]])), M.angle([[1, 0], [0, 0]])], [90, 1, null]);
+  // L'exemple du cahier des charges : 38 m dessinés, 6 m de hauteur, 10 % de marge
+  const x = { genre: 'cable', type: 'dmx', points: [[0, 0], [38, 0]], vertical: 6, marge: 10 }, r = M.cable(x);
+  assert.deepEqual([r.parcours, Math.round(r.total * 10) / 10, M.aPrevoir(x)], [44, 48.4, 48.4]);
+  assert.equal(M.aPrevoir({ ...x, points: [[0, 0], [38.04, 0]], vertical: '', marge: 'abc' }), 38.1, 'toujours arrondi vers le haut');
+  assert.deepEqual(M.totaux([x, x, { ...x, type: 'autre', autre: 'HDMI' }, { genre: 'distance', points: c }]).map((q) => [q.nom, q.n, q.total]), [['DMX', 2, 96.8], ['HDMI', 1, 48.4]]);
+  assert.deepEqual([M.ecrire(12.3456), M.ecrire(12.3456, 'cm').replace(/\s/g, ' '), M.ecrire(12.3456, 'mm').replace(/\s/g, ' ')], ['12,3 m', '1 230 cm', '12 300 mm']);
+  const lieu = lirePlace(null), rep = M.reperes(lieu), coin = M.coins(lieu.annexe)[2];
+  assert.deepEqual(M.accrocher([coin[0] + 0.2, coin[1]], rep, 0.5).p, coin);
+  assert.match(M.accrocher([15.8, 0.1], rep, 0.5).nom, /Toile/);
+  assert.equal(M.accrocher([-22, -25], rep, 0.5), null);
+  assert.deepEqual(M.droit([0, 0], [5, 0.3]).map((v) => Math.round(v * 100) / 100), [5.01, 0]);
+  assert.deepEqual(M.lireTrace({ genre: 'x', points: [[1, 2], ['a', 1], null, [1e9, 0]] }).points, [[1, 2]]);
+  assert.ok(M.pasEchelle(10) * 10 <= 130 && M.pasGrille(10) * 10 >= 13);
+});
+
+test('dimensions du site : corrections, statut, même fiche pour les deux éditeurs, hall dans l’axe', () => {
+  const p = lirePlace({ hall: { w: 28.1, precision: 'mesure' }, bureau: { h: 9.2, precision: 'confirme' }, ecurie: { precision: 'faux' } }), b = (k) => p.batiments.find((q) => q.cle === k);
+  assert.deepEqual([p.hall.w, p.hall.h, p.hall.precision, b('bureau').h, b('bureau').precision, b('ecurie').precision, p.coursives.precision, p.annexe.precision], [28.1, 13.5, 'mesure', 9.2, 'confirme', 'estime', 'inconnu', 'estime']);
+  assert.deepEqual([LIEU.sas.x, LIEU.hall.x, COURSIVES.rideaux[1] - 90, 90 - COURSIVES.rideaux[2]], [0, 0, 11, 11], 'le SAS arrive au milieu des deux rideaux');
+  const trois = lirePlan({ ref: 3, espaces: ['hall'], zones: {}, objets: [objet('bar', 13, 26), objet('ronde', 2, 1)] }, ANCIEN, LIEU);
+  assert.deepEqual(trois.objets.map((o) => o.x), [12.5, 2], 'le mobilier suit le hall recentré');
 });
 
 test('commerce : TVA par taux, acompte, solde, avoir, jamais compté deux fois', () => {

@@ -1,11 +1,11 @@
 // Plan de salle d'un événement : éditeur, puis envoi au client d'un plan terminé (lien en lecture seule, PDF ou image)
 import { useState } from 'react';
-import { ANCIEN, aConvertir, lireLieu, lirePlan, nettoyer, plierPlan } from '../core/amenagement.js';
+import { ANCIEN, aConvertir, lireLieu, lirePlace, lirePlan, nettoyer, plierPlan } from '../core/amenagement.js';
 import PlanEditeur from '../ui/PlanEditeur.jsx';
 import Sheet from '../ui/Sheet.jsx';
 
 export default function Amenagement({ app, id, onClose }) {
-  const f = app.fiche(id), lieu = lireLieu(app.fiche('place')), ancien = lireLieu(app.fiche('lieu'), ANCIEN);
+  const f = app.fiche(id), lieu = lirePlace(app.fiche('place')), ancien = lireLieu(app.fiche('lieu'), ANCIEN);
   // Les plans et modèles d'avant la correction des dimensions sont convertis à la lecture ; rien n'est réécrit sans un enregistrement
   const [aRevoir] = useState(() => !!f.plan && aConvertir(nettoyer({ ref: 0, ...f.plan }), ancien));
   const [envoi, setEnvoi] = useState(null); // le plan tel qu'il est à l'écran
