@@ -20,8 +20,9 @@ function boxOf(seats, pad) {
 }
 
 // lumiere : la réservation choisie s'allume et tout le reste s'éteint. vifs : réservations retenues par un filtre.
+// bloc : les places de la réservation que l'on est en train de déplacer.
 // apercu : simple image, sans geste ni bouton.
-export default function PlanSalle({ venue, doc, colors, selected, mode, focus, direct, onSeat, onArea, lumiere, vifs, apercu }) {
+export default function PlanSalle({ venue, doc, colors, selected, mode, focus, direct, onSeat, onArea, lumiere, vifs, apercu, bloc }) {
   const svg = useRef(null);
   const [view, setView] = useState(() => (apercu && focus?.seats?.length ? cadre(focus) : FULL));
   const viewRef = useRef(view);
@@ -160,7 +161,7 @@ export default function PlanSalle({ venue, doc, colors, selected, mode, focus, d
           const dim = lumiere ? (selected ? !moi : vifs && gid && !vifs.has(gid)) : selected && gid && gid !== selected;
           return (
             <circle key={s.id} cx={s.x} cy={s.y} r={RAD[s.cat] * (lumiere && moi ? 1.25 : 1)} data-seat={s.id} opacity={dim ? (lumiere ? 0.22 : 0.35) : 1}
-              className={cls + (moi ? (lumiere ? ' allume' : ' sel') : '')} style={{ '--g': g ? colors[gid] : CATS[s.cat].color }} />
+              className={cls + (moi ? (lumiere || bloc?.has(s.id) ? ' allume' : ' sel') : '')} style={{ '--g': g ? colors[gid] : CATS[s.cat].color }} />
           );
         })}
         {showNum && venue.seats.map((s) => {

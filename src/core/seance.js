@@ -187,15 +187,28 @@ export function placeElsewhere(doc, venue, g, line, cat, k) {
   const r = placePart(venue, cat, Math.min(k, free), takenOf(doc), { type: g.type, source: g.source, avoidRows: doc.opts.avoidRows, side: sideOf(seatsOf(doc, venue, g.id)), qui: quiDe(doc.seats) });
   return { doc: { ...doc, seats: { ...doc.seats, ...Object.fromEntries(r.seats.map((s) => [s.id, `${g.id}:${line}`])) } }, seats: r.seats };
 }
-export function moveTo(doc, venue, g, line, seat) {
-  const key = `${g.id}:${line}`;
-  const count = g.absent ? seatsOf(doc, venue, g.id, line).length : g.n[line];
-  const rest = without(doc.seats, (v) => v === key);
+// Déplace une catégorie entière d'une réservation, ou seulement « ids », une partie de ses places. Les anciennes sont libérées.
+export function moveTo(doc, venue, g, line, seat, ids = null) {
+  const key = `${g.id}:${line}`, part = ids && new Set(ids.filter((id) => doc.seats[id] === key));
+  const count = part ? part.size : g.absent ? seatsOf(doc, venue, g.id, line).length : g.n[line];
+  const rest = without(doc.seats, (v, id) => (part ? part.has(id) : v === key));
   if (rest[seat.id] || doc.blocked.includes(seat.id)) return { error: 'Place déjà prise : touchez une place libre.' };
-  const r = placePart(venue, seat.cat, count, new Set([...Object.keys(rest), ...doc.blocked]), { type: g.type, source: g.source, avoidRows: doc.opts.avoidRows, must: seat, target: seat });
+  const taken = new Set([...Object.keys(rest), ...doc.blocked]), libres = (s) => s.seats.filter((x) => !taken.has(x.id));
+  let r;
+  if ((seat.cat === 'balcon' || seat.cat === 'loge') && libres(seat.sector).length < count) {
+    // Trop de monde pour un seul balcon ou une seule loge : on remplit celui qui est touché, puis ses voisins les plus proches
+    const milieu = (s) => (s.a0 + s.a1) / 2, loin = (s) => { const d = Math.abs(milieu(s) - milieu(seat.sector)) % 360; return Math.min(d, 360 - d); };
+    const seats = [...venue.ring[seat.cat]].sort((x, y) => loin(x) - loin(y)).flatMap(libres).slice(0, count);
+    r = { seats, missing: count - seats.length };
+  } else r = placePart(venue, seat.cat, count, taken, { type: g.type, source: g.source, avoidRows: doc.opts.avoidRows, must: seat, target: seat });
   if (r.missing) return { error: `Pas assez de places libres en ${CATS[seat.cat].label}.` };
   r.seats.forEach((x) => { rest[x.id] = key; });
   return { doc: patchGroup({ ...doc, seats: rest }, g.id, { locked: true }), seats: r.seats };
+}
+// Quelle partie d'une réservation veut-on déplacer quand on touche une place de cette catégorie ? null si aucune n'y correspond.
+export function ligneVers(doc, venue, g, cat, choix = null) {
+  const lignes = linesOf(g).sort((a, b) => g.n[b] - g.n[a]), va = (c) => LINES[c].cat === cat || seatsOf(doc, venue, g.id, c).some((s) => s.cat === cat);
+  return choix && va(choix) ? choix : lignes.find((c) => LINES[c].cat === cat) || lignes.find(va) || null;
 }
 export function toggleSeat(doc, venue, g, seat) {
   if (doc.blocked.includes(seat.id)) return { error: 'Place condamnée.' };
@@ -204,6 +217,8 @@ export function toggleSeat(doc, venue, g, seat) {
   if (at) return { error: 'Place déjà prise par un autre groupe.' };
   const miss = missing(doc, venue, g);
   const line = (miss.find(([c]) => LINES[c].cat === seat.cat) || miss[0])?.[0];
+  // Le nombre vendu par un revendeur ne change pas en touchant le plan
+  if (g.contingent && !line) return { error: 'Toutes les places vendues sont déjà posées : retirez d’abord une place, ou utilisez « Déplacer ».' };
   const add = line || linesOf(g).find((c) => LINES[c].cat === seat.cat) || seat.cat;
   return { doc: patchGroup({ ...doc, seats: { ...doc.seats, [seat.id]: `${g.id}:${add}` } }, g.id, line ? { locked: true } : { locked: true, n: { ...g.n, [add]: (g.n[add] || 0) + 1 } }) };
 }

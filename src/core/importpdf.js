@@ -86,6 +86,8 @@ const texte = (l) => l.map((m) => m.t).join(' ');
 const REVENDEURS = [['theatreonline', /theatre ?-?online/], ['ticketnet', /ticket ?-?net\b/], ['billetreduc', /billet ?-?reduc/], ['ticketac', /ticketac/], ['ticketmaster', /ticket ?-?master/], ['fnac', /fnac|france ?-?billet|billetel/], ['site', /cirquebormann|site officiel/]];
 const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
 const COLONNES = {
+  // Ticketac répète le spectacle et la séance sur chaque ligne : « Nom du spectacle » n'est pas le nom du client
+  spectacle: /^(nom (du|de la) (spectacle|manifestation|representation)|spectacle|manifestation|representation|seance|evenement)/, libelle: /^libelle/,
   prenom: /^prenom/, nom: /^(nom\b|noms\b|identite|client|spectateur|titulaire|acheteur|beneficiaire|porteur)/, ref: /^(n[°ºo]$|n[°ºo]?\s*(de\s*|du\s*)?(commande|cde|resa|reservation|dossier|billet)\b|(commande|cde|reservation|ref|reference|dossier|numero|code)\b)/,
   qte: /^(qte|quantite|nb|nbre|nombre|places?\b|billets?\b)/, adultes: /^adulte/, enfants: /^enfant/, cat: /^(categorie|cat\b|zone|placement|emplacement)/, tarif: /^(tarif|type|formule|offre)/, prix: /^(prix( |$)|p\.? ?u\b)/, montant: /^(montant|total|ttc|paye)/, statut: /^(statut|etat)/, date: /^(date|heure|le\b)/, contact: /^(tel|e-?mail|mail|courriel|portable|mobile)/,
 };
@@ -144,13 +146,16 @@ export function interpreter(lignes, { retenues = {}, fichier = '' } = {}) {
   let cols = null, vues = false, section = '', bilan = false, sansNom = 0, suite = [];
   // Une réservation peut occuper plusieurs lignes : chaque ligne incomplète rejoint le nom le plus proche en hauteur
   const fermer = () => {
+    // Ticketac écrit le nom un peu au-dessus de la ligne qui porte la référence et le nombre : c'est elle qui sert de repère
+    for (const v of suite) if (!v.tete && v.ref && v.qte && !suite.some((x) => x.tete && x !== v && Math.abs(x.y - v.y) <= 9)
+      && suite.some((x) => !x.tete && x.nom && !x.ref && !x.qte && Math.abs(x.y - v.y) <= 6)) v.tete = true;
     const tetes = suite.filter((v) => v.tete), pas = tetes.slice(1).map((v, i) => tetes[i].y - v.y).filter((d) => d > 0).sort((a, b) => a - b), bloc = (pas[pas.length >> 1] || 0) * 0.48;
     for (const t of tetes) t.parts = [t];
     for (const v of suite.filter((x) => !x.tete)) {
       const t = tetes.reduce((a, b) => (!a || Math.abs(b.y - v.y) < Math.abs(a.y - v.y) - 0.5 ? b : a), null), d = t ? Math.abs(t.y - v.y) : Infinity;
       const chiffres = v.ref || v.qte || v.montant || v.adultes || v.enfants;
       if (d <= bloc || (!chiffres && d <= 15 && /[a-z]/.test(plat(v.brut)))) t.parts.push(v);
-      else { if (chiffres && (v.qte || v.montant)) sansNom++; if (v.brut.length > 3) ignorees.push(v.brut); }
+      else { if (chiffres && /\d/.test(`${v.qte || ''}${v.montant || ''}`)) sansNom++; if (v.brut.length > 3) ignorees.push(v.brut); }
     }
     for (const t of tetes) {
       const r = { section: t.section, sur: Math.min(...t.parts.map((x) => x.sur)), brut: t.parts.map((x) => x.brut).join(' ') };
@@ -172,6 +177,10 @@ export function interpreter(lignes, { retenues = {}, fichier = '' } = {}) {
     }
     if (bilan || !cols) {
       // « Balcon | 13 | 100€ » : ce que le bilan annonce pour chaque catégorie
+      // Ticketac écrit l'inverse, « 2 | 4ème Catégorie | … », puis « 2 | 14,00€ » pour le total
+      const tete = bilan && l.length > 1 && /^\d+$/.test(l[0].t) ? +l[0].t : null, ct = tete !== null && classer(l[1].t, info.source, retenues).cat;
+      if (ct) annonce.cats[ct] = (annonce.cats[ct] || 0) + tete;
+      else if (tete !== null && l.length === 2 && /€/.test(l[1].t)) { annonce.places ??= tete; annonce.montant ??= montant(l[1].t); }
       const c = bilan && l.length > 1 && /^\d+$/.test(l[1].t) && classer(l[0].t, info.source, retenues).cat;
       if (c) annonce.cats[c] = (annonce.cats[c] || 0) + +l[1].t;
       ignorees.push(brut); continue;
@@ -185,8 +194,9 @@ export function interpreter(lignes, { retenues = {}, fichier = '' } = {}) {
   const aQte = cols?.some((c) => c.k === 'qte' || c.k === 'adultes' || c.k === 'enfants');
   const rows = fusionner(brutes.map((v) => {
     const detail = nombre(v.adultes) + nombre(v.enfants), libelle = libelleDe(v, info.source, retenues);
-    return { nom: [v.prenom, v.nom].filter(Boolean).join(' ').trim(), ref: (v.ref || '').replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, '').replace(/^n[°ºo]\s*/i, '').trim(), n: nombre(v.qte) || detail || (aQte ? 0 : 1), libelle, cat: classer(libelle, info.source, retenues).cat,
-      montant: v.montant ? montant(v.montant) : null, note: '', ...(cols?.some((c) => c.k === 'enfants') && detail ? { enfants: nombre(v.enfants) } : {}), annule: /annul|rembours/.test(plat(v.brut)), ...(v.sur < 85 ? { doute: true } : {}) };
+    const n = nombre(v.qte) || detail || (aQte ? 0 : 1), unite = [v.prix, v.tarif].find((t) => /€/.test(t || ''));
+    return { nom: [v.prenom, v.nom].filter(Boolean).join(' ').replace(/\s+(ticketac|billetr[eé]duc|ticketmaster|theatre ?online)$/i, '').trim(), ref: (v.ref || '').replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, '').replace(/^n[°ºo]\s*/i, '').trim(), n, libelle, cat: classer(libelle, info.source, retenues).cat,
+      montant: v.montant ? montant(v.montant) : unite && n ? Math.round(montant(unite) * n * 100) / 100 : null, note: '', ...(cols?.some((c) => c.k === 'enfants') && detail ? { enfants: nombre(v.enfants) } : {}), annule: /annul|rembours/.test(plat(v.brut)), ...(v.sur < 85 ? { doute: true } : {}) };
   }));
   // Pas de tableau : dernière chance, une liste écrite comme « Dupont 4 loges »
   if (!vues && !rows.length) for (let i = ignorees.length; i--;) { const r = BILAN.test(plat(ignorees[i])) ? null : ligneLibre(ignorees[i]); if (r) { rows.unshift(r); ignorees.splice(i, 1); } }

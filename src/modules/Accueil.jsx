@@ -3,7 +3,7 @@ import { Jauge } from '../ui/Salle.jsx';
 import { FileUp, MoreHorizontal, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATS, CAT_KEYS, LINES } from '../core/venue.js';
-import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, publicTexte, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, today, toggleSeat, whereText } from '../core/seance.js';
+import { ETATS, FAMILLES, PAY, SOURCES, dateLabel, describeN, editReservation, expected, ligneVers, linesOf, missing, moveTo, optimize, placeElsewhere, placeMissing, plural, publicTexte, release, removeReservation, restore, seatsOf, setHere, setPay, setSeated, sum, toggleBlocked, today, toggleSeat, whereText } from '../core/seance.js';
 import { reglagesSpectacle } from '../core/programme.js';
 import { prefs } from '../core/local.js';
 import { dansLaSemaine, suivi } from '../core/billetterie.js';
@@ -58,6 +58,7 @@ export default function Accueil({ app }) {
   const [importer, setImporter] = useState('pdf'); // 'pdf' | 'liste' | 'sansnom'
   const [mode, setMode] = useState(null); // outil du plan : 'move' | 'seats' | 'block'
   const [ligne, setLigne] = useState(null); // catégorie en cours de déplacement
+  const [partie, setPartie] = useState(null); // seulement quelques places : { ligne, ids, ou }
   const [etendue, setEtendue] = useState('place');
   const [peinture, setPeinture] = useState(() => (COULEURS[prefs.get('reperes')] ? prefs.get('reperes') : 'groupe'));
   const [tri, setTri] = useState(() => (TRIS[prefs.get('tri')] ? prefs.get('tri') : 'nom'));
@@ -100,7 +101,7 @@ export default function Accueil({ app }) {
   const choisir = (g) => { const id = choisie?.id === g.id ? null : g.id; setSel(id); setMode(null); setVue({ k: Date.now() }); };
   const surPlan = (g, d) => { setSel(g.id); setOnglet('plan'); setVue({ seats: places(g, d), marge: 80, k: Date.now() }); };
   const appliquer = (r, msg) => { if (r.error) { say(r.error); return false; } change(r.doc, msg); return true; };
-  const deplacer = (g) => { setSel(g.id); setLigne(linesOf(g).sort((a, b) => g.n[b] - g.n[a])[0]); setMode('move'); setOnglet('plan'); setVue({ k: Date.now() }); };
+  const deplacer = (g) => { setSel(g.id); setLigne(null); setPartie(null); setMode('move'); setOnglet('plan'); setVue({ k: Date.now() }); };
   const parPlace = (g) => { setSel(g.id); setMode('seats'); setOnglet('plan'); setVue({ seats: places(g), marge: 60, k: Date.now() }); };
   const ailleurs = (g, de, vers, k) => { const r = placeElsewhere(doc, venue, g, de, vers, k); change(r.doc, `${plural(r.seats.length, 'personne')} de ${g.name} en ${CATS[vers].label}.`); };
   const reoptimiser = async () => {
@@ -112,12 +113,29 @@ export default function Accueil({ app }) {
     setVue({ k: Date.now() });
   };
   const peindre = (k) => { setPeinture(k); prefs.set('reperes', k); };
+  // La partie déplacée suit la place touchée : toucher un balcon déplace ses balcons, jamais ses places de face
+  const deplacerVers = async (place) => {
+    const g = choisie, ici = doc.seats[place.id];
+    if (ici?.startsWith(`${g.id}:`)) {
+      const c = ici.split(':')[1], ids = seatsOf(doc, venue, g.id, c).filter((s) => s.sector === place.sector).map((s) => s.id);
+      // On peut réunir plusieurs balcons ou loges de la même catégorie, et en retirer un en le touchant à nouveau
+      const deja = partie?.ligne === c ? partie : { ids: [], ou: [] }, retire = deja.ids.includes(place.id), hors = new Set(ids);
+      const reste = { ligne: c, ids: [...deja.ids.filter((x) => !hors.has(x)), ...(retire ? [] : ids)], ou: [...deja.ou.filter((x) => x !== place.sector.label), ...(retire ? [] : [place.sector.label])] };
+      setLigne(reste.ids.length ? c : null); setPartie(reste.ids.length ? reste : null);
+      return;
+    }
+    if (ici || doc.blocked.includes(place.id)) { say(ici ? 'Place déjà prise : touchez une place libre.' : 'Place condamnée : touchez une place libre.'); return; }
+    const c = partie?.ligne || ligneVers(doc, venue, g, place.cat, ligne) || ligne || (linesOf(g).length === 1 ? linesOf(g)[0] : null);
+    if (!c) { say(`${g.name} n’a pas de places en ${CATS[place.cat].label}. Choisissez d’abord la partie à déplacer.`); return; }
+    const k = partie ? partie.ids.length : g.absent ? seatsOf(doc, venue, g.id, c).length : g.n[c], gradin = (x) => x === 'face' || x === 'cote', de = LINES[c].cat;
+    if (de !== place.cat && !(gradin(de) && gradin(place.cat)) && !await confirmer(`Installer ${plural(k, 'place')} ${LINES[c].label} de ${g.name} en ${CATS[place.cat].label} ?`, 'Installer')) return;
+    if (appliquer(moveTo(doc, venue, g, c, place, partie?.ids), `${g.name} : ${plural(k, 'place')} (${LINES[c].label}) déplacée${k > 1 ? 's' : ''}, les anciennes sont libérées.`)) { setMode(null); setPartie(null); setVue({ k: Date.now() }); }
+  };
   const toucher = (place) => {
     if (mode === 'block') { const r = toggleBlocked(doc, place, etendue); appliquer(r, r.error ? '' : `${plural(r.nombre, 'place')} ${r.rouvrir ? 'rouverte' : 'condamnée'}${r.nombre > 1 ? 's' : ''}.`); return; }
     if (mode === 'seats' && choisie) { appliquer(toggleSeat(doc, venue, choisie, place)); return; }
     if (mode === 'move' && choisie) {
-      const r = moveTo(doc, venue, choisie, ligne, place);
-      if (appliquer(r, `${choisie.name} déplacé et verrouillé.`)) { setMode(null); setVue({ k: Date.now() }); }
+      deplacerVers(place);
       return;
     }
     const id = doc.seats[place.id]?.split(':')[0];
@@ -185,8 +203,8 @@ export default function Accueil({ app }) {
     <div className="dock" style={{ '--g': colors[choisie.id] }}>
       <div className="dock-h"><span className="num">{choisie.num}</span><b>{choisie.name}</b><button className="x" onClick={() => { if (mode) setMode(null); else setSel(null); }} aria-label="Fermer"><X size={22} aria-hidden="true" /></button></div>
       {mode === 'move' ? <>
-        {linesOf(choisie).length > 1 && <div className="seg">{linesOf(choisie).map((c) => <button key={c} className={c === ligne ? 'on' : ''} onClick={() => setLigne(c)}>{choisie.n[c]} {LINES[c].label}</button>)}</div>}
-        <p>Touchez une place libre : les {choisie.absent ? seatsOf(doc, venue, choisie.id, ligne).length : choisie.n[ligne]} personnes s’installent autour.</p>
+        {linesOf(choisie).length > 1 && <div className="seg">{linesOf(choisie).map((c) => <button key={c} className={c === ligne ? 'on' : ''} aria-pressed={c === ligne} onClick={() => { setLigne(c === ligne ? null : c); setPartie(null); }}>{choisie.n[c]} {LINES[c].label}</button>)}</div>}
+        <p>{partie ? <><b>{plural(partie.ids.length, 'place')}, {partie.ou.join(', ')}.</b> Touchez une place libre pour les y installer.</> : ligne ? <><b>{choisie.absent ? seatsOf(doc, venue, choisie.id, ligne).length : choisie.n[ligne]} {LINES[ligne].label}.</b> Touchez une place libre pour les y installer.</> : linesOf(choisie).length > 1 ? 'Touchez une place libre : la catégorie déplacée est celle de la place touchée.' : 'Touchez une place libre : toute la réservation s’y installe.'} {!partie && 'Pour n’en déplacer qu’une partie, touchez d’abord ses places actuelles.'}</p>
         <div className="row"><button className="btn" onClick={() => setMode(null)}>Abandonner</button></div>
       </> : mode === 'seats' ? <>
         <p>Touchez une place pour l’ajouter ou la retirer.{missing(doc, venue, choisie).length ? ` Encore ${missing(doc, venue, choisie).reduce((t, [, k]) => t + k, 0)} à replacer.` : ''}</p>
@@ -197,6 +215,7 @@ export default function Accueil({ app }) {
       </>}
     </div>
   ) : null;
+  const bloc = choisie ? new Set(partie ? partie.ids : ligne ? seatsOf(doc, venue, choisie.id, ligne).map((x) => x.id) : []) : null;
   const tarifs = lireTarifs(app.etat.fiches);
   const legende = COULEURS[peinture][2]();
 
@@ -284,7 +303,7 @@ export default function Accueil({ app }) {
           <button className="btn sm" onClick={() => setSheet('outils')} aria-label="Outils du plan"><SlidersHorizontal size={18} aria-hidden="true" /><span>Outils</span></button>
         </div>
         {legende.length > 0 && <div className="g-legende">{legende.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</div>}
-        <PlanSalle venue={venue} doc={doc} colors={colors} selected={choisie?.id} vifs={mode ? null : vifs} lumiere={!mode} mode={mode} direct={mode === 'block' && etendue !== 'place'} focus={vue} onSeat={toucher} onArea={() => { if (!mode) setSel(null); }} />
+        <PlanSalle venue={venue} doc={doc} colors={colors} selected={choisie?.id} vifs={mode ? null : vifs} lumiere={!mode} mode={mode} direct={mode === 'block' && etendue !== 'place'} bloc={mode === 'move' ? bloc : null} focus={vue} onSeat={toucher} onArea={() => { if (!mode) setSel(null); }} />
         {dock}
       </section>}
 

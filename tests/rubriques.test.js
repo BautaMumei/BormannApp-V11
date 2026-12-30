@@ -411,3 +411,38 @@ test('gradins : barres uniquement, choix rapide reconnu', () => {
   assert.deepEqual(detailZone(g, b, planVide()), { couverts: 0, sieges: 0 });
   assert.deepEqual([b, [1, 3, 5], 'sieges', 'retire', [1], { t: [1], b: [2] }].map((e) => choixRapide(g, e)), ['barres', 'tables', 'sieges', 'retire', null, null]);
 });
+
+test('déplacer un bloc à plusieurs catégories : la partie suit la place touchée, rien n’est dupliqué', () => {
+  const vendu = { loge: 2, face: 14, balcon: 11 };
+  const d = K.poserContingent(S.newSeance({ date: '2026-12-30', blocked: CONDAMNEES }), V, 'ticketmaster', vendu), g = K.contingentDe(d, 'ticketmaster');
+  const par = (x) => { const t = {}; for (const s of S.seatsOf(x, V, g.id)) t[s.cat] = (t[s.cat] || 0) + 1; return t; };
+  const lieu = (x) => new Set(S.seatsOf(x, V, g.id, 'balcon').map((s) => s.sector.id));
+  const avant = lieu(d), but = V.ring.balcon.find((s) => s.id === (avant.has('balcon-8D') ? 'balcon-8G' : 'balcon-8D')).seats[0];
+  assert.equal(S.ligneVers(d, V, g, 'balcon'), 'balcon');
+  assert.equal(S.ligneVers(d, V, g, 'balcon', 'face'), 'balcon', 'même si « Face » était choisi');
+  assert.equal(S.ligneVers(d, V, { ...g, n: { face: 14 } }, 'balcon'), null);
+  const r = S.moveTo(d, V, g, 'balcon', but);
+  assert.deepEqual(par(r.doc), { loge: 2, face: 14, balcon: 11 });
+  assert.equal(Object.keys(r.doc.seats).length, 27);
+  assert.ok(lieu(r.doc).has(but.sector.id) && [...avant].every((b) => !lieu(r.doc).has(b)), 'anciens balcons libérés');
+  assert.deepEqual(S.seatsOf(r.doc, V, g.id, 'face').map((s) => s.id), S.seatsOf(d, V, g.id, 'face').map((s) => s.id));
+  // Même résultat après passage par la base partagée
+  const e = appliquer(appliquer(vide(), comparer(null, d)), comparer(d, r.doc));
+  assert.deepEqual(par(composerTout(e)[0]), { loge: 2, face: 14, balcon: 11 });
+  // « Place par place » n'ajoute pas de personnes à une vente
+  assert.match(S.toggleSeat(d, V, g, but).error, /déjà posées/);
+  // Un seul balcon du bloc
+  const un = [...avant][0], ids = S.seatsOf(d, V, g.id, 'balcon').filter((s) => s.sector.id === un).map((s) => s.id), q = S.moveTo(d, V, g, 'balcon', but, ids);
+  assert.deepEqual(par(q.doc), { loge: 2, face: 14, balcon: 11 });
+  assert.ok(ids.every((id) => !q.doc.seats[id]) && [...avant].slice(1).every((b) => lieu(q.doc).has(b)));
+  assert.equal(S.seatsOf(q.doc, V, g.id, 'balcon').filter((s) => s.sector === but.sector).length, ids.length);
+});
+
+test('Ticketac : nom sur deux lignes, spectacle répété, un billet par ligne, total vérifié', () => {
+  const m = (y, ...c) => c.map(([x, w, t]) => ({ x, w, t, y })), billet = (y) => [...m(y, [262, 61, 'Fictif Durand Anne'], [486, 31, '4ème cat/']), ...m(y - 4, [43, 96, 'CIRQUE BORMANN : ARBRE'], [146, 56, '30/12/2026 15:00'], [208, 36, '20/12/2026'], [350, 32, '10000001'], [402, 4, '1'], [420, 50, '4ème Catégorie'], [533, 19, '7,00€']), ...m(y - 8, [280, 27, 'Ticketac'], [489, 25, 'Balcons'])];
+  const r = interpreter(enLignes([...m(767, [166, 265, 'Liste définitive des spectateurs (généré le 30/12/2026 à 13:53)']), ...m(738, [218, 16, 'Date'], [399, 10, 'Nb']), ...m(734, [60, 62, 'Nom du spectacle'], [147, 53, 'Représentation'], [274, 38, 'Spectateur'], [348, 36, 'Référence'], [429, 34, 'Catégorie'], [490, 23, 'Libellé'], [534, 16, 'Tarif']), ...m(729, [213, 25, 'd’achat'], [393, 23, 'places']),
+    ...billet(719), ...billet(701), ...m(663, [39, 147, 'TOTAL CIRQUE BORMANN : ARBRE']), ...m(647, [41, 28, 'Nombre']), ...m(638, [51, 9, 'de'], [93, 34, 'Catégorie'], [175, 23, 'Libellé'], [233, 16, 'Tarif'], [294, 17, 'Total']), ...m(630, [44, 23, 'places']), ...m(620, [53, 4, '2'], [85, 50, '4ème Catégorie'], [174, 25, 'Balcons'], [232, 19, '7,00€'], [291, 23, '14,00€']), ...m(609, [182, 24, 'TOTAL']), ...m(599, [53, 4, '2'], [291, 23, '14,00€'])]));
+  assert.deepEqual([r.source, r.date, r.heure, r.sansNom], ['ticketac', '2026-12-30', '15:00', 0]);
+  assert.deepEqual(r.rows.map((x) => [x.nom, x.ref, x.n, x.cat, x.montant]), [['Fictif Durand Anne', '10000001', 2, 'balcon', 14]]);
+  assert.deepEqual(r.controles.map((c) => [c.quoi, c.annonce, c.ok]), [['places', 2, true], ['montant', 14, true], ['balcon', 2, true]]);
+});
